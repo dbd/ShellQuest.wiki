@@ -1,4 +1,4 @@
-# Core Design: Terminal Dungeon & Dragons
+# Core Design: Shell Quest
 
 ## Purpose
 
