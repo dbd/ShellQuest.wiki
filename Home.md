@@ -113,6 +113,10 @@ internal/
   rand/
     rand.go       // RNG interface, Standard, Fixed, NewSeeded
 
+  trace/
+    trace.go      // Event interface, EventRaw, Sink interface, Level, Scope/EventName constants
+    sinks.go      // NopSink, CaptureSink, FileSink, RingBufferSink, MultiSink, spanSink
+
   domain/
     types/
       ids.go
@@ -206,12 +210,15 @@ internal/
       advantage.go
       damage.go
 
+    targeting/
+      targeting.go  // TargetMode, TargetSpec
+      filter.go     // Filter, Relation
+
     hooks/
-      action.go
-      combat.go
-      turn.go
-      targeting.go
-      reaction.go
+      rng.go        // local RNG interface (Roll(sides int) int)
+      interfaces.go
+      ctx.go
+      constructors.go
 
     feature/
       feature.go
@@ -288,12 +295,14 @@ internal/
 - `specs/*` → `types`
 - `registry` → `specs/*`, `types`
 - `rules` → `types`, `state`, `registry`
-- `hooks` → `types`
+- `trace` → stdlib only
+- `targeting` → `types`
+- `hooks` → `types`, `targeting`, `intent`
 - `feature` → `types`, `events`, `hooks`, `registry`
 - `effect` → `types`, `events`, `registry`
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`
 - `progression` → `types`, `state`, `events`, `registry`
-- `controller` → may import domain; injects `rand.RNG` into `resolve`
+- `controller` → may import domain, `trace`; injects `rand.RNG` and `trace.Sink` into `resolve`
 - `adapters` → may import domain
 - **Domain must never import adapters**
 - **Only `controller` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
@@ -422,6 +431,7 @@ Hook interfaces live in `domain/hooks`. They define the signatures the resolver 
 - **Hooks receive pre-computed values as parameters — they never look up actor state themselves**
 - The resolver builds the call context and pushes derived values into hooks
 - Only features implement hook interfaces — effects do not
+- Hook contexts that require dice rolling carry a `hooks.RNG` field (local interface: `Roll(sides int) int`). The resolver injects the concrete `rand.RNG` at construction time. Hooks never import `internal/rand` directly.
 
 ---
 
@@ -456,6 +466,8 @@ May:
 
 Effects **never** implement hook interfaces.
 Effects influence the game through `rules/` — not through pipeline dispatch.
+
+`effect.Manager.Tick()` decrements durations, removes expired effects, and returns `[]types.Effect` copies of everything that expired. The caller uses those values to produce the appropriate events (`EffectExpired`, `RemoveFeature`, etc.) — `Tick()` never emits events directly.
 
 ---
 
@@ -587,6 +599,7 @@ Controller owns:
 - Multi-PC routing
 - Calling resolver
 - Injecting `rand.RNG` into the resolver
+- Constructing and injecting the `trace.Sink` (e.g. `MultiSink(FileSink, RingBufferSink)`)
 - Applying reducers
 - Triggering effect tick windows
 - Building snapshots
@@ -613,6 +626,110 @@ Domain tests must not depend on view structs.
 
 ---
 
+# Trace System
+
+All observability — debug output, UI log feed, file logs — goes through `internal/trace`.
+
+## Sink Interface
+
+```go
+type Sink interface {
+    Emit(Event)
+    BeginSpan(e Event) (span Sink, end func(fields map[string]any))
+    Close() error
+}
+```
+
+Domain packages that need to emit traces receive a `trace.Sink` injected by the controller. They never import concrete sink types or construct sinks themselves.
+
+## Two-Tier Event Pattern
+
+### Typed Events — UI-visible game facts
+
+Domain packages define typed event structs for game-meaningful facts. These implement `trace.Event` and return `true` from `SendToBridge()`, routing them to the UI via the `RingBufferSink`.
+
+```go
+sink.Emit(&AttackRollEvent{
+    ActionID:  ctx.ActionID,
+    Attacker:  attacker.ID(),
+    Defender:  defender.ID(),
+    Roll:      rollResult.RawRoll,
+    Mod:       rollCtx.StatModifier + rollCtx.FlatBonus,
+    Total:     rollResult.Total,
+    AC:        defenderAC,
+    Hit:       ctx.Hit,
+    Natural20: rollResult.Natural20,
+    Advantage: rollResult.Advantage,
+})
+```
+
+Typed event structs embed the required `trace.Event` methods and set `SendToBridge() bool { return true }`.
+
+### `EventRaw` — Debug and internal instrumentation
+
+`EventRaw` is for pipeline phases, hook counts, and internal traces that should never reach the UI. `SendToBridge()` returns `false`.
+
+```go
+sink.Emit(&trace.EventRaw{
+    Lvl:  trace.Debug,
+    Scp:  trace.ScopeCombat,
+    Name: trace.EventHookPhase,
+    Fields: map[string]any{
+        "phase":      "BeforeAttack",
+        "hook_count": len(attacker.Features.BeforeAttack),
+    },
+})
+```
+
+Use `EventRaw` while prototyping. Once an event is stable and UI-relevant, promote it to a typed struct.
+
+## Spans
+
+Use spans to group related events (e.g. a full attack resolution):
+
+```go
+span, end := sink.BeginSpan(&trace.EventRaw{
+    Lvl:  trace.Debug,
+    Scp:  trace.ScopeCombat,
+    Name: trace.EventAttackRollStart,
+})
+defer end(map[string]any{"hit": ctx.Hit, "roll": ctx.RollTotal})
+
+// Events emitted on `span` are automatically stamped with the span ID
+span.Emit(...)
+```
+
+Child spans nest by setting `ParentSpanID` from the parent span's ID.
+
+## Levels and Scopes
+
+| Level | Use |
+|---|---|
+| `Debug` | Internal pipeline phases, hook counts, roll details (`EventRaw`) |
+| `Info`  | Meaningful game events visible in the UI log (typed events) |
+| `Warn`  | Unexpected but recoverable states |
+| `Error` | Failures that break expected flow |
+
+Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMovement`, `ScopeHook`, `ScopeAI`, `ScopeGame`.
+
+## Sinks
+
+| Sink | Purpose |
+|---|---|
+| `NopSink` | Production default — discards everything |
+| `FileSink` | Writes JSON Lines to a file |
+| `RingBufferSink` | Fixed-size circular buffer; UI polls `Recent(n)` or `Filter(scope, level)` |
+| `MultiSink` | Fans out to multiple sinks (e.g. file + ring buffer) |
+| `CaptureSink` | In-memory capture for tests |
+
+## UI Bridge
+
+`SendToBridge()` controls routing:
+- Typed events return `true` — they flow through the `RingBufferSink` to the UI view layer
+- `EventRaw` returns `false` — stays server-side (file log only)
+
+---
+
 # Testing Strategy
 
 ## Domain Tests
@@ -620,6 +737,7 @@ Domain tests must not depend on view structs.
 - Assert events
 - Assert final state
 - Use `rand.NewFixed(...)` or `rand.NewSeeded(...)` for deterministic dice
+- Use `trace.NewCaptureSink()` to assert trace events or verify hook phases fired
 - Avoid full ActorView comparisons
 
 ## Reducer Tests
@@ -630,6 +748,7 @@ Domain tests must not depend on view structs.
 ## Optional
 
 - Golden log tests at adapter layer
+- `CaptureSink.Filter(scope, level)` for targeted trace assertions
 
 ---
 
@@ -647,6 +766,9 @@ Domain tests must not depend on view structs.
 - `FeatureInstance` holding complex objects or behavior
 - Domain packages importing `internal/rand` directly (only `controller` injects `rand.RNG`)
 - Direct `math/rand` usage anywhere outside `internal/rand`
+- Domain packages constructing concrete sinks (`FileSink`, `RingBufferSink`, etc.) — only `controller` builds sinks
+- Using `fmt.Println` or `log.*` instead of `sink.Emit()`
+- Using `EventRaw` for game facts that belong in the UI — promote to a typed event struct
 
 ---
 
@@ -677,6 +799,9 @@ If something does not fit this model, fix the model.
 - **EffectManager** — actor's active effects with lifecycle caches
 - **Hook** — interface implemented by features for pipeline dispatch
 - **RNG** — randomness interface; only `internal/rand` implements it; injected by controller
+- **Sink** — `trace.Sink`; receives emitted events; injected by controller; domain never constructs one
+- **Span** — grouped trace events sharing a SpanID; created via `sink.BeginSpan()`
+- **SendToBridge** — `trace.Event` method; `true` means the event reaches the UI ring buffer
 
 ---
 
