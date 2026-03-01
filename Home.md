@@ -29,7 +29,6 @@ Resolve(Intent) -> []Event
 Reduce(State, Event) -> State
 ```
 
-
 No other package may mutate state.
 
 ---
@@ -52,7 +51,7 @@ All verbs go through the same resolution stages:
 3. Emit Events (facts)
 4. Reduce (pure state transition)
 
-There is no separate “spell engine” or “attack engine”.
+There is no separate "spell engine" or "attack engine".
 
 ---
 
@@ -62,7 +61,10 @@ There is no separate “spell engine” or “attack engine”.
 - Temporary state attached to actors
 - Have duration and optional concentration
 - Tick and expire
-- Modify rules while present
+- Modify rules while present (passive — read by `rules/` queries)
+- Spawn features on the actor when applied
+- Emit events on tick and expiry
+- **Never participate in the hooks system**
 
 ### Features
 - Provide modifiers
@@ -71,7 +73,7 @@ There is no separate “spell engine” or “attack engine”.
 - Emit events
 - React to events
 
-A feature may apply an effect.  
+A feature may apply an effect.
 Features do not tick.
 
 ---
@@ -108,16 +110,21 @@ Events contain IDs and values — never full objects.
 
 ```
 internal/
+  rand/
+    rand.go       // RNG interface, Standard, Fixed, NewSeeded
+
   domain/
     types/
       ids.go
       keys.go
       geom.go
       tags.go
-      dice.go
       combat.go
       targeting.go
       time.go
+
+    dice/
+      die.go      // Die type + local RNG interface (never imports rand)
 
     state/
       state.go
@@ -125,8 +132,8 @@ internal/
       map.go
       inventory.go
       resources.go
-      effects.go
-      features.go
+      effect_manager.go
+      feature_set.go
       spells.go
       factions.go
 
@@ -147,7 +154,7 @@ internal/
       reduce_item.go
       reduce_effect.go
       reduce_feature.go
-      validate_invariants.go
+      assert_invariants.go
 
     intent/
       intent.go
@@ -199,9 +206,15 @@ internal/
       advantage.go
       damage.go
 
+    hooks/
+      action.go
+      combat.go
+      turn.go
+      targeting.go
+      reaction.go
+
     feature/
-      handler.go
-      hooks.go
+      feature.go
       dispatch.go
       eval.go
       builtins/
@@ -209,9 +222,8 @@ internal/
         casting/
         utility/
 
-    effects/
-      handler.go
-      dispatch.go
+    effect/
+      effect.go
       tick.go
       eval.go
       builtins/
@@ -266,20 +278,25 @@ internal/
 
 ### Hard Constraints
 
+- `rand` → stdlib only, optionally dice
 - `types` → stdlib only
-- `state` → `types`
+- `dice` → stdlib only (local `RNG` interface; never imports `rand`)
+- `state` → `types`, `feature`, `effect`, `hooks`
 - `events` → `types`
 - `reduce` → `state`, `events`, `types`
 - `intent` → `types`
 - `specs/*` → `types`
 - `registry` → `specs/*`, `types`
 - `rules` → `types`, `state`, `registry`
-- `feature` → `types`, `state`, `events`, `registry`, `rules`
-- `effects` → `types`, `state`, `events`, `registry`, `rules`
-- `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effects`
-- `controller` → may import domain + adapters
+- `hooks` → `types`
+- `feature` → `types`, `events`, `hooks`, `registry`
+- `effect` → `types`, `events`, `registry`
+- `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`
+- `progression` → `types`, `state`, `events`, `registry`
+- `controller` → may import domain; injects `rand.RNG` into `resolve`
 - `adapters` → may import domain
 - **Domain must never import adapters**
+- **Only `controller` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
 
 Cycles are a design failure.
 
@@ -299,11 +316,54 @@ It contains:
 - Progression keys (`SpeciesKey`, `ClassLevels`)
 - Resources (HP, slots, movement, action economy)
 - Inventory/equipment references
-- Active effects
+- `FeatureSet` — all active feature instances with pre-indexed hook caches
+- `EffectManager` — all active effect instances with lifecycle caches
 - Known/prepared spell keys
-- Granted feature keys or instances
 
 It does NOT contain behavior.
+
+### FeatureSet
+
+`FeatureSet` holds all active feature instances and pre-indexes them by hook interface for performance:
+
+```
+FeatureSet {
+    All          []feature.Feature   // all active instances
+
+    // pre-indexed hook caches (rebuilt on Add/Remove, never serialized):
+    BeforeAttack []hooks.BeforeAttack
+    OnHit        []hooks.OnHit
+    ModifyDamage []hooks.ModifyDamage
+    // ... etc
+}
+```
+
+`Add` and `Remove` maintain the caches via type assertion. Caches are derived state — never serialized.
+
+### EffectManager
+
+`EffectManager` mirrors `FeatureSet` for effects:
+
+```
+EffectManager {
+    All []effect.Effect   // all active instances
+    // lifecycle caches rebuilt on Add/Remove
+}
+```
+
+### FeatureInstance
+
+Each `feature.Feature` carries simple-type instance data:
+
+- `ID FeatureInstanceID` — unique runtime identity
+- `Key FeatureKey` — stable content reference
+- `SrcActorID ActorID` — who granted/cast this feature (if applicable)
+- `EffectSrcID EffectInstanceID` — the effect that spawned this feature (if applicable)
+- `UsagesRemaining int`
+- `UsedThisTurn bool`
+- etc.
+
+No complex objects or behavior in instance data.
 
 ---
 
@@ -322,7 +382,7 @@ An Intent is a request to perform an action.
 An Event is a fact that occurred.
 
 - Immutable
-- Small payload
+- Small payload (IDs and values — never full objects or specs)
 - Input to reducers and UI
 
 ---
@@ -334,6 +394,8 @@ Reducers apply events to state.
 - No randomness
 - No registry lookups
 - No validation
+
+`assert_invariants.go` is a post-reduce debug check — it panics if the resulting state is illegal. It is not part of the validation pipeline.
 
 ---
 
@@ -348,36 +410,76 @@ Derived queries and calculations:
 - Advantage/disadvantage
 - Action economy
 
-Rules are read-only.
+Rules are read-only. Effects influence rule queries passively (e.g. Charmed effect causes `rules.AC` to return a modified value) without participating in hooks.
+
+---
+
+## Hooks
+
+Hook interfaces live in `domain/hooks`. They define the signatures the resolver dispatches into features.
+
+- **Hooks never import `state`**
+- **Hooks receive pre-computed values as parameters — they never look up actor state themselves**
+- The resolver builds the call context and pushes derived values into hooks
+- Only features implement hook interfaces — effects do not
 
 ---
 
 ## Features
 
-Behavior providers.
+Behavior providers. Implement one or more hook interfaces from `domain/hooks`.
 
 May:
 
 - Modify validation
 - Modify resolution
 - Add damage
-- Apply effects
+- Apply effects (which may in turn spawn features)
 - React to events
 
 Must emit events instead of mutating state.
+Do not import `state`.
 
 ---
 
 ## Effects
 
-Lifecycle handlers.
+Lifecycle handlers. Applied to actors by features or spells.
 
 May:
 
-- Modify rules while present
+- Modify rules while present (read passively by `rules/` queries)
 - Tick
 - Expire
 - Emit events
+- Spawn features on the actor when applied
+
+Effects **never** implement hook interfaces.
+Effects influence the game through `rules/` — not through pipeline dispatch.
+
+---
+
+## Feature–Effect Relationship
+
+Effects are the **source of truth**; features are the **behavioral consequence**.
+
+Example flows (simplified — actual signatures will differ):
+
+```
+feature.Rage.Activate()
+  → emits AddEffect(effect.Raging)
+  → effect.Raging applied → emits AddFeature(feature.Raging)
+
+spell.CharmPerson resolves
+  → emits AddEffect(effect.Charmed, target)
+  → effect.Charmed applied → emits AddFeature(feature.Charmed, src=caster.ID, effectSrcID=effect.ID)
+```
+
+When `effect.Charmed` expires:
+- emits `RemoveFeature` where `effectSrcID == this effect's ID`
+- No orphaned features, no dangling references
+
+Cross-referencing is done entirely by ID — never by holding references to objects.
 
 ---
 
@@ -387,15 +489,30 @@ Authoritative ordering:
 
 1. Build context (read-only)
 2. Validate base intent
-3. Feature hooks: BeforeValidate
+3. Feature hooks: `BeforeValidate`
 4. Final validation
-5. Feature/Effect hooks: BeforeResolve
+5. Feature hooks: `BeforeResolve`
 6. Resolve (dice rolls, saves)
-7. Feature/Effect hooks: AfterResolve
+7. Feature hooks: `AfterResolve`
 8. Emit events
-9. Reduce (outside resolver)
+9. Broadcast reaction-opportunity events (`AfterTargeted`, `AfterDamage`, `AfterLeaveThreatRange`, `AfterCast`, etc.)
+10. Collect reaction intents from eligible actors (one reaction per actor per trigger)
+11. Process each reaction through a full pipeline pass (steps 1–8)
+12. Reduce (outside resolver)
 
 Pipeline ordering must exist only in `resolve/pipeline.go`.
+
+---
+
+## Reactions
+
+Reactions are **event-driven response windows**, not pipeline interrupts.
+
+- The pipeline broadcasts reaction-opportunity events after step 8
+- Features register reaction handlers for these events
+- The controller collects reaction intents from eligible actors and processes them
+- Each reaction runs a full pipeline pass (bounded: one reaction per actor per trigger)
+- Reaction intents pass full validation/resolve — they are not special-cased
 
 ---
 
@@ -405,8 +522,9 @@ Pipeline ordering must exist only in `resolve/pipeline.go`.
 
 All content specs live in:
 
+```
 domain/specs/*
-
+```
 
 They do not execute logic.
 
@@ -424,13 +542,27 @@ They do not execute logic.
 ## Behavior Location
 
 - Feature behavior → `domain/feature`
-- Effect lifecycle → `domain/effects`
+- Effect lifecycle → `domain/effect`
 
 Example:
 
 - Sneak Attack → feature handler
 - Rage → feature applies Rage effect
-- Rage effect → lifecycle handler
+- Rage effect → lifecycle handler, spawns Raging feature on actor
+- Charmed → effect spawns Charmed feature; feature provides behavioral hooks
+
+---
+
+# Save / Load
+
+State is persisted as a **snapshot**.
+
+- `state.State` is serialized directly
+- All state fields are simple types or structs of simple types
+- Keys (`FeatureKey`, `EffectKey`, etc.) are stored — never full spec objects
+- On load, factories reconstruct `[]feature.Feature` and `[]effect.Effect` from keys + instance data
+- Cached hook/lifecycle slices are rebuilt by calling `FeatureSet.Add` / `EffectManager.Add` for each loaded instance — never deserialized directly
+- Ephemeral per-turn data (`UsedThisTurn bool`) is reset at turn boundaries via events, not at load time
 
 ---
 
@@ -454,6 +586,7 @@ Controller owns:
 - Initiative
 - Multi-PC routing
 - Calling resolver
+- Injecting `rand.RNG` into the resolver
 - Applying reducers
 - Triggering effect tick windows
 - Building snapshots
@@ -466,8 +599,9 @@ Domain remains pure.
 
 UI view structs live in:
 
+```
 adapters/ui/view
-
+```
 
 They derive from:
 
@@ -485,6 +619,7 @@ Domain tests must not depend on view structs.
 
 - Assert events
 - Assert final state
+- Use `rand.NewFixed(...)` or `rand.NewSeeded(...)` for deterministic dice
 - Avoid full ActorView comparisons
 
 ## Reducer Tests
@@ -504,8 +639,14 @@ Domain tests must not depend on view structs.
 - Features mutating state directly
 - Reducers rolling dice
 - UI types in state
-- Events carrying full objects
+- Events carrying full objects or specs
 - Separate spell engine
+- Hooks importing `state`
+- Hooks looking up actor state directly (hooks receive pre-computed values)
+- Effects implementing hook interfaces
+- `FeatureInstance` holding complex objects or behavior
+- Domain packages importing `internal/rand` directly (only `controller` injects `rand.RNG`)
+- Direct `math/rand` usage anywhere outside `internal/rand`
 
 ---
 
@@ -513,7 +654,7 @@ Domain tests must not depend on view structs.
 
 1. AttackIntent
 2. CastSpellIntent (attack-roll + save spell)
-3. One condition effect with duration
+3. One condition effect with duration (spawns a feature)
 4. One passive feature modifier
 5. One reactive feature rider
 6. Item that applies effect or casts spell
@@ -530,8 +671,12 @@ If something does not fit this model, fix the model.
 - **Intent** — requested action
 - **Event** — fact
 - **Reducer** — state transition
-- **Feature** — behavior
-- **Effect** — lifecycle state
+- **Feature** — behavior provider; implements hook interfaces
+- **Effect** — lifecycle state; spawns features when applied
+- **FeatureSet** — actor's active features with pre-indexed hook caches
+- **EffectManager** — actor's active effects with lifecycle caches
+- **Hook** — interface implemented by features for pipeline dispatch
+- **RNG** — randomness interface; only `internal/rand` implements it; injected by controller
 
 ---
 
