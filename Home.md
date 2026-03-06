@@ -117,6 +117,9 @@ internal/
     trace.go      // Event interface, EventRaw, Sink interface, Level, Scope/EventName constants
     sinks.go      // NopSink, CaptureSink, FileSink, RingBufferSink, MultiSink, spanSink
 
+  testutil/
+    actor.go      // Actor mock; satisfies types.Combatant/Progressor/AttackerProgressor; imports types only
+
   domain/
     types/
       ids.go
@@ -131,34 +134,23 @@ internal/
       die.go      // Die type + local RNG interface (never imports rand)
 
     state/
-      state.go
-      actor.go
-      map.go
-      inventory.go
-      resources.go
-      effect_manager.go
-      feature_set.go
-      spells.go
-      factions.go
+      state.go              // State struct, Actor() getter
+      factory.go            // Factory struct
+      actor.go              // Actor struct; read methods exported, mutation methods unexported
+      actor_factory.go      // ActorConfig, Factory.NewActor()
+      state_factory.go      // Factory.NewState(); extended for save/load
+      reduce.go             // Reduce(s, e) dispatch; only package that calls Actor mutation methods
+      reduce_combat.go
+      reduce_effect.go
+      reduce_feature.go
+      reduce_turn.go
 
     events/
       event.go
-      turn_events.go
-      combat_events.go
-      spell_events.go
-      item_events.go
-      effect_events.go
-      feature_events.go
-
-    reduce/
-      reduce.go
-      reduce_turn.go
-      reduce_combat.go
-      reduce_spell.go
-      reduce_item.go
-      reduce_effect.go
-      reduce_feature.go
-      assert_invariants.go
+      turn.go
+      combat.go
+      effects.go
+      feature.go
 
     intent/
       intent.go
@@ -200,15 +192,8 @@ internal/
       class_registry.go
 
     rules/
-      ctx.go
-      queries.go
-      modifiers.go
-      targeting.go
-      economy.go
-      proficiency.go
-      spellcasting.go
-      advantage.go
-      damage.go
+      rules.go    // AC(); local Actor interface (Stats() only); home for all multi-source derived queries
+      // planned: attack bonus, save DC, resistances, advantage, action economy, proficiency
 
     targeting/
       targeting.go  // TargetMode, TargetSpec
@@ -239,16 +224,9 @@ internal/
         concentration/
 
     resolve/
-      resolver.go
-      pipeline.go
-      validate.go
-      outcome.go
-      hooks_integration.go
-      resolve_attack.go
-      resolve_spell.go
-      resolve_item.go
-      resolve_move.go
-      resolve_reaction.go
+      resolve.go        // RNG interface, Combatant interface, Ctx
+      attack.go         // ResolveAttackIntent — full pipeline implemented
+      // planned: resolve_spell.go, resolve_item.go, resolve_move.go, resolve_reaction.go
 
     progression/
       chargen.go
@@ -286,11 +264,11 @@ internal/
 ### Hard Constraints
 
 - `rand` → stdlib only, optionally dice
+- `testutil` → `types` only (test helper; never imported by production code)
 - `types` → stdlib only
 - `dice` → stdlib only (local `RNG` interface; never imports `rand`)
-- `state` → `types`, `feature`, `effect`, `hooks`
+- `state` → `types`, `feature`, `effect`, `events`
 - `events` → `types`
-- `reduce` → `state`, `events`, `types`
 - `intent` → `types`
 - `specs/*` → `types`
 - `registry` → `specs/*`, `types`
@@ -386,25 +364,45 @@ An Intent is a request to perform an action.
 
 ---
 
-## Event
+## Domain Event (`internal/domain/events.Event`)
 
-An Event is a fact that occurred.
+A domain event is a fact that occurred inside the game domain.
 
 - Immutable
 - Small payload (IDs and values — never full objects or specs)
-- Input to reducers and UI
+- Returned by resolvers as `[]events.Event`
+- Fed into `state.Reduce()` by the controller — drives all state changes
+- Also used by the controller to open reaction windows (e.g. `events.Attack` unconditionally triggers Shield/reaction opportunities even on a miss)
+
+`events.Attack` is a valid domain event regardless of hit/miss — the reducer is a no-op for it, but the controller uses it to broadcast reaction-opportunity windows.
+
+**Domain events are never "emitted" through a `trace.Sink`.** The resolver returns them as a value.
+
+---
+
+## Trace Event (`internal/trace.Event`) — Observability Only
+
+`trace.Event` and `trace.Sink` are **purely for observability**: UI log feeds, debug output, file logs. They are a completely separate channel from the domain event pipeline.
+
+- Nothing in `internal/domain` depends on `trace` for correctness
+- `resolve.Ctx` carries a `trace.Sink` so the resolver can write **debug log entries** — this is optional instrumentation, not domain communication
+- A resolver call may both return `[]events.Event` (domain) AND write to `ctx.Sink` (observability) — these are orthogonal and never substitutes for each other
+- The UI reads trace events from a `RingBufferSink`; it does not read `internal/domain/events`
+
+**Rule: if it drives state or triggers reactions → `internal/domain/events`. If it informs a human or debug tool → `trace.Sink`.**
 
 ---
 
 ## Reducer
 
-Reducers apply events to state.
+Reducers apply events to state. Reduce logic lives in `domain/state/reduce*.go` — inside the
+state package — so that `Actor` mutation methods can be **unexported**. Only code in the `state`
+package may call `applyDamage`, `addEffect`, `removeEffect`, `addFeature`, `removeFeature`, or
+`tickEffects`. All other packages treat `Actor` as read-only via its exported getter methods.
 
 - No randomness
 - No registry lookups
 - No validation
-
-`assert_invariants.go` is a post-reduce debug check — it panics if the resulting state is illegal. It is not part of the validation pipeline.
 
 ---
 
@@ -755,6 +753,7 @@ Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMo
 # Stop Signs (Architecture Violations)
 
 - `state` importing `resolve`
+- Code outside `domain/state` calling Actor mutation methods (`applyDamage`, `addEffect`, etc.) — they are intentionally unexported; all state mutation goes through `state.Reduce`
 - Features mutating state directly
 - Reducers rolling dice
 - UI types in state
@@ -769,6 +768,9 @@ Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMo
 - Domain packages constructing concrete sinks (`FileSink`, `RingBufferSink`, etc.) — only `controller` builds sinks
 - Using `fmt.Println` or `log.*` instead of `sink.Emit()`
 - Using `EventRaw` for game facts that belong in the UI — promote to a typed event struct
+- Confusing `trace.Event` with `internal/domain/events.Event` — they are completely separate channels; `trace` is observability, `events` drives state and reactions
+- Emitting domain outcomes through `trace.Sink` instead of returning them in `[]events.Event`
+- Using `trace.Sink` as a substitute for returning domain events from the resolver
 
 ---
 
