@@ -14,13 +14,13 @@ Current build status: `make build-internal` passes. `make test` passes.
 - `sinks.go` — `NopSink`, `CaptureSink`, `FileSink`, `RingBufferSink`, `MultiSink`, `spanSink`
 
 ### `internal/testutil/`
-- `actor.go` — `Actor` mock satisfying `types.Combatant`, `types.Progressor`, `types.AttackerProgressor`; imports `types` only. Embed in test-local wrappers to satisfy interfaces that require additional methods (e.g. `resolve.Combatant`).
+- `actor.go` — `Actor` stub satisfying `types.Combatant`, `resolve.Combatant`, `rules.TurnActor`; imports `types`, `feature`, `effect`. Use `With*` builder methods (`WithStats`, `WithClasses`, `WithFeature`, `WithMovement`, `WithTurnBudget`) to configure. Do not define local actor wrapper types in tests.
 
 ### `internal/domain/types/`
 Full D&D type system. All stdlib-only.
 - `ids.go` — `ActorID`, `FeatureInstanceID`, `ClassInstanceID`, `SpellID`; atomic counter generators
 - `stats.go` — `Stat` enum, `Stats` struct, `Get(Stat)`, `Modifier(Stat)`
-- `action.go` — `ActionType`, `ActionCost`
+- `action.go` — `ActionType`, `ActionCost` (`CostAction`–`CostAttack`; starts at `iota+1` so zero value is unset), `TurnBudget` struct (`ActionsUsed`, `AttacksUsed`, `BonusActionUsed`, `ReactionUsed`, `MovementUsed DistanceTiles`)
 - `tags.go` — `Tag` interface, `Tags` map, `DamageType` (12 types), `WeaponSkill`, `AttackType`
 - `effect.go` — `EffectType` (15 conditions + `EffectRaging`), `Effect` struct, `Effect.Tick() bool`
 - `duration.go` — `Duration` enum, `Tick` counter, `Duration.Ticks()`
@@ -40,7 +40,7 @@ Full D&D type system. All stdlib-only.
 - `rng.go` — local `RNG` interface (`Roll(sides int) int`)
 - `roll.go` — `RollCtx` interface, `RollResult` interface, `BeforeRoll`, `ModifyRoll`, `AfterRoll` hook interfaces
 - `interfaces.go` — `Feature` (base: `ID()`), `BeforeAction`, `AfterAction`, `ModifyTurnBudget`, `BeforeAttack`, `OnHit`, `BeforeDamage`, `AfterDamage`, `ModifyDamage`, `ModifyIncomingDamage`, `ModifyAttackingDamage`, `OnTurnStart`, `OnTurnEnd`, `OnRest`, `OnKill`, `BeforeTarget`, `Activatable` (`ActivationSpec`, `CanActivate`, `Activate`, `Use`), `Dispel`
-- `ctx.go` — `ActionCtx`, `AttackCtx`, `DamageCtx`, `TurnCtx`, `RestCtx` (`Actor types.Progressor`), `KillCtx`, `TargetCtx`, `DispelResult`, `ActivationCtx`, `ActivationSpec`, `ActivationResult`
+- `ctx.go` — `ActionCtx`, `AttackCtx`, `DamageCtx`, `TurnCtx`, `RestCtx` (`Actor types.Progressor`), `KillCtx`, `TargetCtx`, `DispelResult`, `ActivationCtx`, `ActivationSpec`, `ActivationResult` (`ApplyEffects`, `Log`, `Cost ActionCost`, `Cancel`, `CancelReason`)
 - `constructors.go` — `NewActionCtx`, `NewAttackCtx`, `NewDamageCtx`, `NewDamageCtxFromAttack`, `NewTurnCtx`, `NewRestCtx`, `NewKillCtx`
 
 ### `internal/domain/roll/`
@@ -56,7 +56,7 @@ Full D&D type system. All stdlib-only.
 - `registry.go` — `Registry`: `Factory` type, `RegisterFactory`, `NewWithParams`
 
 ### `internal/domain/feature/class/`
-- `rage.go` — `Rage`: `Activatable`; `CanActivate` checks remaining uses; `Activate` is **pure** (no mutations) — returns `ActivationResult{ApplyEffects: [{EffectRaging}]}`; `Use()` decrements uses (called by reducer on `ActivateFeature`); `OnRest` resets uses by level
+- `rage.go` — `Rage`: `Activatable`; `Cost() ActionCost` returns `CostBonusAction`; `CanActivate` checks remaining uses; `Activate` is **pure** — returns `ActivationResult{Cost: f.Cost(), ApplyEffects: [{EffectRaging}]}`; `Use()` decrements uses (called by reducer on `ActivateFeature`); `OnRest` resets uses by level
 - `register.go` — `RegisterAll(*feature.Registry)` — registers `FeatureRage` factory
 
 ### `internal/domain/feature/effects/`
@@ -69,34 +69,35 @@ All events implement `EventKind() string`. Events use **present-tense** names �
 - `combat.go` — `Attack`, `DealDamage`, `HitPointsChanged`, `ActorDied`
 - `effects.go` — `ApplyEffect`, `ExpireEffect`
 - `feature.go` — `GrantFeature`, `RemoveFeature`, `ActivateFeature`
-- `turn.go` — `TurnStarted`, `TurnEnded`, `TurnBudgetSpent`
+- `turn.go` — `TurnStarted`, `TurnEnded`, `TurnBudgetSpent` (`ActorID`, `Cost`, `Distance DistanceTiles`)
 
 ### `internal/domain/intent/`
-- `intents.go` — `IntentAttack`, `IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentActivate` (`TargetActorID`, `FeatureInstanceID`)
+- `intents.go` — `IntentAttack` (`AttackerID`, `DefenderID`, `BaseDamage`, `DamageType`, `Cost ActionCost`), `IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentActivate` (`TargetActorID`, `FeatureInstanceID`)
 
 ### `internal/domain/rules/`
-- `rules.go` — `AC(actor)` — base 10 + DEX modifier
+- `rules.go` — `Actor`, `TurnActor`, `Mover` interfaces; `AC(actor)`; `MaxActions`, `MaxAttacks`, `MaxMovement` (capacity stubs; will iterate features/effects for Extra Attack etc.); `CanAct`, `CanAttack`, `CanBonusAct`, `CanReact`, `CanUseMovement` query functions for pre-resolver UX gating
 
 ### `internal/domain/resolve/`
-- `resolve.go` — `RNG` interface, `Combatant` interface (`types.Combatant + Features() feature.Manager`), `Ctx` (`RNG`, `Sink`, `ActorLookup`)
-- `attack.go` — `ResolveAttackIntent`: actor lookup → `BeforeAttack` hooks → d20 roll → `OnHit` hooks → damage phase (`BeforeDamage`/`ModifyDamage`/`AfterDamage`); returns `[]events.Event{Attack, DealDamage?}`
-- `activate.go` — `ResolveActivateIntent`: actor lookup → `findActivatable` → `CanActivate` → `Activate` (pure) → emits `ActivateFeature` + `ApplyEffect` per effect
-- `attack_test.go` — hit, miss, end-to-end reduce tests
-- `activate_test.go` — happy path (events), no-uses guard, end-to-end reduce test (`HasEffect(EffectRaging)`)
+- `resolve.go` — `RNG` interface, `Combatant` interface (`types.Combatant + Features() feature.Manager + Effects() effect.Manager`), `Ctx` (`RNG`, `Sink`, `ActorLookup`)
+- `attack.go` — `ResolveAttackIntent`: actor lookup → `BeforeAttack` hooks → d20 roll → `OnHit` hooks → damage phase; emits `Attack`, `TurnBudgetSpent(action)`, `TurnBudgetSpent(attack)`, `DealDamage?`; defaults `Cost` to `CostAction` if unset
+- `activate.go` — `ResolveActivateIntent`: actor lookup → `findActivatable` → `CanActivate` → `Activate` (pure) → emits `TurnBudgetSpent` (if `result.Cost > 0`) + `ActivateFeature` + `ApplyEffect` per effect
+- `attack_test.go` — hit (4 events), miss (3 events), end-to-end reduce; uses `testutil.Actor` directly
+- `activate_test.go` — happy path (3 events: budget + activate + effect), no-uses guard, end-to-end reduce; uses `testutil.Actor` directly
 
 ### `internal/domain/state/`
 - `state.go` — `State { Actors map[ActorID]*Actor; Features feature.Registry }`, `Actor(id) (*Actor, bool)`
 - `factory.go` — `Factory` struct
 - `state_factory.go` — `Factory.NewState(StateConfig)` — initialises `State.Features` by calling `featureclass.RegisterAll` + `featureeffects.RegisterAll`; all feature factories available to the reducer immediately
-- `actor.go` — `Actor` struct; exported: `ID`, `HP`, `MaxHP`, `IsDead`, `HasFeature`, `HasEffect`, `Features()`, `Effects()`; **unexported** mutations: `applyDamage`, `addFeature`, `removeFeature`, `addEffect`, `removeEffect`, `tickEffects`
+- `actor.go` — `Actor` struct; exported: `ID`, `HP`, `MaxHP`, `IsDead`, `HasFeature`, `HasEffect`, `Features()`, `Effects()`, `Stats()`, `Movement()`, `TurnBudget()`; **unexported** mutations: `applyDamage`, `addFeature`, `removeFeature`, `addEffect`, `removeEffect`, `tickEffects`, `useAction`, `useAttack`, `useBonusAction`, `useReaction`, `useMovement`
 - `actor_factory.go` — `ActorConfig`, `Factory.NewActor`
 - `class.go` — `ClassProgress`
 - `reduce.go` — `Reduce(s, e)` dispatch; handles `DealDamage`, `ApplyEffect`, `ExpireEffect`, `GrantFeature`, `RemoveFeature`, `ActivateFeature`, `ActorDied`, `HitPointsChanged`, turn events
 - `reduce_combat.go` — `reduceDealDamage` → `applyDamage`
 - `reduce_effect.go` — `reduceApplyEffect` → `addEffect` + consults `effect.FeatureTypeKeyForEffect` → constructs feature via `State.Features` registry → `addFeature`; `reduceExpireEffect` → `removeEffect`
 - `reduce_feature.go` — `reduceRemoveFeature` → `removeFeature`; `reduceActivateFeature` → finds feature by ID in `Activatables`, calls `f.Use()`; `reduceGrantFeature` TODO (used for level-up grants)
-- `reduce_turn.go` — stubs (needs Actor action budget fields)
+- `reduce_turn.go` — `reduceTurnStarted` resets `actionEconomy` to `TurnBudget{}`; `reduceTurnBudgetSpent` dispatches to `useAction`/`useAttack`/`useBonusAction`/`useReaction`/`useMovement` by cost type
 - `reduce_effect_test.go` — verifies `ApplyEffect{EffectRaging}` → actor has `EffectRaging` + `FeatureRaging`
+- `reduce_turn_test.go` — verifies `TurnStarted` resets budget; `TurnBudgetSpent` increments correct field for each cost type; unknown actor is no-op
 
 ### `internal/domain/specs/class/`
 - `spec.go` — `LevelGrant`, `ClassSpec`
@@ -117,9 +118,9 @@ All events implement `EventKind() string`. Events use **present-tense** names �
 | Item | Blocked By |
 |------|-----------:|
 | `state.reduceGrantFeature` | Used for level-up grants; effect-spawned features bypass this via `reduceApplyEffect` |
-| `state.reduceTurnStarted/Ended/BudgetSpent` | Actor action budget fields not yet on `Actor` |
 | `resolve` BeforeRoll/ModifyRoll/AfterRoll dispatch | Hook caches exist; not yet wired into attack pipeline |
 | Effect expiry → `RemoveFeature` | Controller needs to emit `RemoveFeature` for features whose `EffectSrcID` matches expired effect |
+| `rules.Can*` wired into controller/UI | Functions exist; controller not yet built |
 
 ---
 
@@ -133,12 +134,13 @@ All events implement `EventKind() string`. Events use **present-tense** names �
 
 ## Next Up
 
-Two end-to-end paths are complete and tested:
+Three end-to-end paths are complete and tested:
 1. `AttackIntent → events → Reduce → HP decremented`
 2. `ActivateIntent(Rage) → events → Reduce → EffectRaging + FeatureRaging on actor`
+3. `TurnStarted → reset budget; TurnBudgetSpent → usage tracked per cost type`
 
 Candidates for next slice:
 1. **Effect expiry** — wire `effect.Manager.Tick()` into the controller; emit `ExpireEffect` + `RemoveFeature` for features whose source effect expired
-2. **Actor action budget** — add action/bonus/reaction fields to `Actor`; unblock `reduce_turn.go` stubs
-3. **Raging dispel** — `Raging.Dispel()` tracks whether actor attacked or was attacked this turn; needs `OnTurnEnd` hook to check and emit `ExpireEffect` if dispel condition met
-4. **BeforeRoll/ModifyRoll/AfterRoll dispatch** — wire roll hooks into `ResolveAttackIntent`
+2. **Raging dispel** — `Raging.Dispel()` tracks whether actor attacked or was attacked this turn; needs `OnTurnEnd` hook to check and emit `ExpireEffect` if dispel condition met
+3. **BeforeRoll/ModifyRoll/AfterRoll dispatch** — wire roll hooks into `ResolveAttackIntent`
+4. **Controller skeleton** — turn loop, RNG injection, `rules.Can*` wired to UI action gating

@@ -118,7 +118,7 @@ internal/
     sinks.go      // NopSink, CaptureSink, FileSink, RingBufferSink, MultiSink, spanSink
 
   testutil/
-    actor.go      // Actor mock; satisfies types.Combatant/Progressor/AttackerProgressor; imports types only
+    actor.go      // Actor stub; satisfies types.Combatant, resolve.Combatant, rules.TurnActor; With* builders; imports types/feature/effect only
 
   domain/
     types/
@@ -192,8 +192,8 @@ internal/
       class_registry.go
 
     rules/
-      rules.go    // AC(); local Actor interface (Stats() only); home for all multi-source derived queries
-      // planned: attack bonus, save DC, resistances, advantage, action economy, proficiency
+      rules.go    // AC(); MaxActions/MaxAttacks/MaxMovement(); Can* query functions (CanAct, CanAttack, CanBonusAct, CanReact, CanUseMovement); Actor/TurnActor/Mover interfaces
+      // planned: attack bonus, save DC, resistances, advantage, proficiency
 
     targeting/
       targeting.go  // TargetMode, TargetSpec
@@ -221,9 +221,9 @@ internal/
       feature.go        // FeatureTypeKeyForEffect — authoritative effect→feature key mapping
 
     resolve/
-      resolve.go        // RNG interface, Combatant interface, Ctx
-      attack.go         // ResolveAttackIntent — full pipeline implemented
-      activate.go       // ResolveActivateIntent — CanActivate → Activate → ActivateFeature + ApplyEffect
+      resolve.go        // RNG interface, Combatant interface (types.Combatant + Features + Effects), Ctx
+      attack.go         // ResolveAttackIntent — full pipeline; emits Attack + TurnBudgetSpent(action) + TurnBudgetSpent(attack) + DealDamage?
+      activate.go       // ResolveActivateIntent — CanActivate → Activate (pure) → TurnBudgetSpent? + ActivateFeature + ApplyEffect per effect
       // planned: resolve_spell.go, resolve_item.go, resolve_move.go, resolve_reaction.go
 
     progression/
@@ -262,7 +262,7 @@ internal/
 ### Hard Constraints
 
 - `rand` → stdlib only, optionally dice
-- `testutil` → `types` only (test helper; never imported by production code)
+- `testutil` → `types`, `feature`, `effect` (test helper; never imported by production code)
 - `types` → stdlib only
 - `dice` → stdlib only (local `RNG` interface; never imports `rand`)
 - `state` → `types`, `feature`, `feature/class`, `feature/effects`, `effect`, `events`
@@ -420,6 +420,15 @@ Derived queries and calculations:
 - Action economy
 
 Rules are read-only. Effects influence rule queries passively (e.g. Charmed effect causes `rules.AC` to return a modified value) without participating in hooks.
+
+### Action Economy
+
+Action economy has two concerns kept deliberately separate:
+
+- **Usage** — tracked on `Actor.actionEconomy types.TurnBudget` (event-reduced; reset by `TurnStarted`, incremented by `TurnBudgetSpent`). Only `ActionsUsed`, `AttacksUsed`, `BonusActionUsed`, `ReactionUsed`, `MovementUsed` — no capacity fields.
+- **Capacity** — derived at query time by `rules.MaxActions`, `rules.MaxAttacks`, `rules.MaxMovement`. Features and effects will modify these when Extra Attack, Haste, etc. are implemented.
+
+`rules.Can*` functions (`CanAct`, `CanAttack`, `CanBonusAct`, `CanReact`, `CanUseMovement`) combine derived capacity with stored usage. The controller calls these to gate what options are presented to the player — the resolver validates again as defense-in-depth.
 
 ---
 
