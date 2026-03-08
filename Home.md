@@ -206,26 +206,24 @@ internal/
       constructors.go
 
     feature/
-      feature.go
-      dispatch.go
-      eval.go
-      builtins/
-        combat/
-        casting/
-        utility/
+      feature.go        // Feature interface
+      manager.go        // Manager: All []Feature + pre-indexed hook caches (Rebuild on Add/Remove)
+      registry.go       // Registry: Factory map; NewWithParams()
+      class/
+        rage.go         // Rage — Activatable; returns ApplyEffect{EffectRaging}
+        register.go     // RegisterAll(r *Registry)
+      effects/
+        raging.go       // Raging — ModifyIncomingDamage, ModifyAttackingDamage, Dispel
+        register.go     // RegisterAll(r *Registry)
 
     effect/
-      effect.go
-      tick.go
-      eval.go
-      builtins/
-        conditions/
-        buffs/
-        concentration/
+      manager.go        // Manager: Add, Remove, Tick, Has, Get
+      feature.go        // FeatureTypeKeyForEffect — authoritative effect→feature key mapping
 
     resolve/
       resolve.go        // RNG interface, Combatant interface, Ctx
       attack.go         // ResolveAttackIntent — full pipeline implemented
+      activate.go       // ResolveActivateIntent — CanActivate → Activate → ActivateFeature + ApplyEffect
       // planned: resolve_spell.go, resolve_item.go, resolve_move.go, resolve_reaction.go
 
     progression/
@@ -267,7 +265,7 @@ internal/
 - `testutil` → `types` only (test helper; never imported by production code)
 - `types` → stdlib only
 - `dice` → stdlib only (local `RNG` interface; never imports `rand`)
-- `state` → `types`, `feature`, `effect`, `events`
+- `state` → `types`, `feature`, `feature/class`, `feature/effects`, `effect`, `events`
 - `events` → `types`
 - `intent` → `types`
 - `specs/*` → `types`
@@ -366,13 +364,17 @@ An Intent is a request to perform an action.
 
 ## Domain Event (`internal/domain/events.Event`)
 
-A domain event is a fact that occurred inside the game domain.
+A domain event is a pipeline instruction — a validated decision about what should change.
 
 - Immutable
 - Small payload (IDs and values — never full objects or specs)
 - Returned by resolvers as `[]events.Event`
 - Fed into `state.Reduce()` by the controller — drives all state changes
 - Also used by the controller to open reaction windows (e.g. `events.Attack` unconditionally triggers Shield/reaction opportunities even on a miss)
+
+### Naming Convention
+
+Events use **present-tense verb phrases** (`DealDamage`, `ApplyEffect`, `GrantFeature`) — not past-tense. They describe what the reducer is instructed to do, not a historical fact. The event being in the pipeline IS the authoritative decision; the reducer materialises it into state.
 
 `events.Attack` is a valid domain event regardless of hit/miss — the reducer is a no-op for it, but the controller uses it to broadcast reaction-opportunity windows.
 
@@ -401,8 +403,8 @@ package may call `applyDamage`, `addEffect`, `removeEffect`, `addFeature`, `remo
 `tickEffects`. All other packages treat `Actor` as read-only via its exported getter methods.
 
 - No randomness
-- No registry lookups
 - No validation
+- May consult `State.Features` (the feature registry) to construct feature instances when an effect spawns one — this is the one permitted registry access, and the registry lives on State itself
 
 ---
 
@@ -448,6 +450,24 @@ May:
 Must emit events instead of mutating state.
 Do not import `state`.
 
+### Activatable Features
+
+Features that can be triggered by a player or AI implement `hooks.Activatable`:
+
+```go
+type Activatable interface {
+    Feature
+    ActivationSpec(a types.ActorIdentity) ActivationSpec
+    CanActivate(ctx *ActivationCtx) error
+    Activate(ctx *ActivationCtx) (ActivationResult, error)
+    Use()
+}
+```
+
+**`Activate()` must be pure** — it returns an `ActivationResult` describing what should happen but mutates nothing. The resolver emits an `ActivateFeature` event; the reducer calls `f.Use()` to record the use. This preserves the invariant that all state changes go through events.
+
+`ActivationResult.ApplyEffects` lists effects to apply. The resolver emits `ApplyEffect` events for each; it does not know or care what features those effects spawn.
+
 ---
 
 ## Effects
@@ -465,7 +485,7 @@ May:
 Effects **never** implement hook interfaces.
 Effects influence the game through `rules/` — not through pipeline dispatch.
 
-`effect.Manager.Tick()` decrements durations, removes expired effects, and returns `[]types.Effect` copies of everything that expired. The caller uses those values to produce the appropriate events (`EffectExpired`, `RemoveFeature`, etc.) — `Tick()` never emits events directly.
+`effect.Manager.Tick()` decrements durations, removes expired effects, and returns `[]types.Effect` copies of everything that expired. The caller uses those values to produce the appropriate events (`ExpireEffect`, `RemoveFeature`, etc.) — `Tick()` never emits events directly.
 
 ---
 
@@ -473,21 +493,27 @@ Effects influence the game through `rules/` — not through pipeline dispatch.
 
 Effects are the **source of truth**; features are the **behavioral consequence**.
 
-Example flows (simplified — actual signatures will differ):
+Example flows:
 
 ```
-feature.Rage.Activate()
-  → emits AddEffect(effect.Raging)
-  → effect.Raging applied → emits AddFeature(feature.Raging)
+feature.Rage.Activate()   // pure — no mutations
+  → resolver emits: ActivateFeature{rageID}, ApplyEffect{EffectRaging}
+  → reduceActivateFeature: finds Rage on actor, calls f.Use()
+  → reduceApplyEffect: adds effect; consults effect.FeatureTypeKeyForEffect(EffectRaging)
+      → constructs FeatureRaging via State.Features registry, calls a.addFeature(raging)
 
 spell.CharmPerson resolves
-  → emits AddEffect(effect.Charmed, target)
-  → effect.Charmed applied → emits AddFeature(feature.Charmed, src=caster.ID, effectSrcID=effect.ID)
+  → resolver emits: ApplyEffect{EffectCharmed, target}
+  → reduceApplyEffect: adds effect + spawns FeatureCharmed on target
 ```
 
-When `effect.Charmed` expires:
-- emits `RemoveFeature` where `effectSrcID == this effect's ID`
+When `EffectCharmed` expires:
+- controller emits `RemoveFeature` for features whose source effect matches
 - No orphaned features, no dangling references
+
+### Effect → Feature Mapping
+
+`effect.FeatureTypeKeyForEffect(EffectType) (FeatureKey, bool)` is the authoritative mapping from effect types to the behavior features they spawn. It lives in `internal/domain/effect/feature.go`. The reducer consults it — the resolver never needs to know about it.
 
 Cross-referencing is done entirely by ID — never by holding references to objects.
 
@@ -580,7 +606,7 @@ State is persisted as a **snapshot**.
 
 Level-up and character creation should emit events:
 
-- `FeatureGranted`
+- `GrantFeature`
 - `SpellLearned`
 - `ResourceMaxIncreased`
 
@@ -755,6 +781,7 @@ Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMo
 - `state` importing `resolve`
 - Code outside `domain/state` calling Actor mutation methods (`applyDamage`, `addEffect`, etc.) — they are intentionally unexported; all state mutation goes through `state.Reduce`
 - Features mutating state directly
+- `Activate()` mutating feature state (e.g. incrementing a use counter) — must be pure; use count is updated via `ActivateFeature` event → reducer calls `f.Use()`
 - Reducers rolling dice
 - UI types in state
 - Events carrying full objects or specs
