@@ -231,13 +231,18 @@ internal/
       levelup.go
       grants.go
 
+  game/
+    game.go           // Game struct, Config, NewGame, resolveCtx
+    apply.go          // Apply([]Event), TickEffects(actorID)
+    route.go          // Route(intent) — dispatches to resolvers
+    combat.go         // CombatState, StartCombat, RunTurn, AdvanceTurn, EndCombat
+    exploration.go    // ExplorationState stub (non-combat mode)
+    snapshot.go       // Snapshot, ActorSnapshot, CombatSnapshot
+
   controller/
-    game.go
-    combat_flow.go
-    exploration_flow.go
-    input_router.go
-    apply.go
-    snapshot.go
+    controller.go     // Controller interface, TurnCtx
+    ai.go             // AIController — iterates available actions, picks intent
+    player.go         // PlayerController — blocks on input from game server via Send()
 
   adapters/
     ui/
@@ -278,8 +283,9 @@ internal/
 - `effect` → `types`, `events`, `registry`
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`
 - `progression` → `types`, `state`, `events`, `registry`
-- `controller` → may import domain, `trace`; injects `rand.RNG` and `trace.Sink` into `resolve`
-- `adapters` → may import domain
+- `controller` → `types`, `state`, `registry` (read-only TurnCtx; no game import — avoids cycle)
+- `game` → domain/*, `trace`, `rand`, `controller`; injects `rand.RNG` and `trace.Sink` into `resolve`
+- `adapters` → `game`, `controller`, domain
 - **Domain must never import adapters**
 - **Only `controller` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
 
@@ -623,21 +629,42 @@ Reducers apply them.
 
 ---
 
-# Controller Responsibilities
+# Game and Controller Responsibilities
 
-Controller owns:
+## `internal/game` — global orchestration
 
-- Turn order
-- Initiative
-- Multi-PC routing
-- Calling resolver
-- Injecting `rand.RNG` into the resolver
-- Constructing and injecting the `trace.Sink` (e.g. `MultiSink(FileSink, RingBufferSink)`)
-- Applying reducers
-- Triggering effect tick windows
-- Building snapshots
+`game.Game` owns:
+
+- Authoritative `*state.State`
+- Turn order and initiative (`CombatState`)
+- Calling resolvers via `Route(intent)`
+- Injecting `rand.RNG` into the resolver (`Ctx`)
+- Constructing and injecting `trace.Sink` (e.g. `MultiSink(FileSink, RingBufferSink)`)
+- Applying reducers via `Apply([]events.Event)`
+- Triggering effect tick windows (`TickEffects`)
+- Building snapshots for UI and save adapters
+- Holding a `Controller` per actor; calling `NextIntent` each turn
 
 Domain remains pure.
+
+## `internal/controller` — per-actor action manager
+
+`Controller` is the interface between the game loop and an actor's decision-making:
+
+```go
+type Controller interface {
+    NextIntent(ctx context.Context, turn TurnCtx) (any, error)
+}
+```
+
+Two implementations:
+
+- **`AIController`** — iterates available actions from `TurnCtx`, scores them, returns the chosen intent immediately
+- **`PlayerController`** — blocks on an input channel; the game server calls `Send(intent)` when a player input event arrives
+
+`TurnCtx` is a read-only view (`ActorID`, `*state.State`, `*registry.Registry`). Controllers never mutate state; they only produce intents.
+
+`controller` does **not** import `game` — the dependency flows one way: `game` → `controller`.
 
 ---
 
@@ -787,6 +814,7 @@ Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMo
 
 # Stop Signs (Architecture Violations)
 
+- `controller` importing `game` (cycle: game → controller → game)
 - `state` importing `resolve`
 - Code outside `domain/state` calling Actor mutation methods (`applyDamage`, `addEffect`, etc.) — they are intentionally unexported; all state mutation goes through `state.Reduce`
 - Features mutating state directly
@@ -836,8 +864,11 @@ If something does not fit this model, fix the model.
 - **FeatureSet** — actor's active features with pre-indexed hook caches
 - **EffectManager** — actor's active effects with lifecycle caches
 - **Hook** — interface implemented by features for pipeline dispatch
-- **RNG** — randomness interface; only `internal/rand` implements it; injected by controller
-- **Sink** — `trace.Sink`; receives emitted events; injected by controller; domain never constructs one
+- **Game** — `internal/game.Game`; owns global state, turn order, and orchestrates the game loop
+- **Controller** — `internal/controller.Controller`; per-actor decision-maker; AI or player
+- **TurnCtx** — read-only view of state passed to a Controller each turn
+- **RNG** — randomness interface; only `internal/rand` implements it; injected by `game`
+- **Sink** — `trace.Sink`; receives emitted events; injected by `game`; domain never constructs one
 - **Span** — grouped trace events sharing a SpanID; created via `sink.BeginSpan()`
 - **SendToBridge** — `trace.Event` method; `true` means the event reaches the UI ring buffer
 

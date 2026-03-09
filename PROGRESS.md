@@ -124,23 +124,45 @@ All events implement `EventKind() string`. Events use **present-tense** names �
 
 ---
 
+### `internal/controller/`
+- `controller.go` — `Controller` interface, `ControllerCtx`, `TurnCtx`
+- `player.go` — `PlayerController`: sentinel; `NextIntent` returns `nil, nil`; server reads `cmds` directly
+- `ai.go` — `AIController`: iterates actors, returns `IntentAttack` for first non-self target
+  - **Note:** map iteration is non-deterministic; AI target selection deferred to `targeting` + `rules`
+
+### `internal/game/`
+- `command.go` — `Command{ActorID, Intent}`, `ServerEvent{Snapshot}`
+- `game.go` — `Game`, `Config`, `NewGame`, `AddController` (type-switches on `*PlayerController`/`*AIController`), `ActorLookup`
+- `server.go` — `Server`, `ServerCtx{Cancel, CancelReason}`, `Run` (perpetual mode-dispatch loop), `runCombatTurn`, `runExplorationTurn` (both type-switch on controller; exploration also checks for `"Engage"` event)
+- `turn.go` — `CurrentActor()` and `AdvanceTurn()` mode-aware; combat tracks round; exploration wraps index
+- `combat.go` — `CombatState`, `StartCombat` (calls `roll.SortedInitiative`), `EndCombat` stub
+- `exploration.go` — `ExplorationState`, `StartExploration` (calls `roll.SortedInitiative`), `EndExploration` stub
+- `mode.go` — `Mode` enum, `checkTransition()`, `allEnemiesDead()`, `allCombatants()`, `allEnemies()` (uses `rules.IsHostile`)
+- `apply.go` — `Apply` delegates to `state.Reduce` for each event
+- `route.go` — `Route` dispatches `IntentAttack` → `ResolveAttackIntent`, `IntentActivate` → `ResolveActivateIntent`
+- `snapshot.go` — `Snapshot`, `ActorSnapshot`, `CombatSnapshot`, `ExplorationSnapshot`; mode-gated population
+
+### `cmd/spsq/`
+- `main.go` — wires `state.Factory`, actors, `Game`, controllers, channels; starts server goroutine; stub player loop (sends `IntentAttack` on each player turn)
+
+### `internal/domain/roll/`
+- `InitiativeRoller` interface, `Initiative()`, `SortedInitiative()` added — shared by combat and exploration
+
+---
+
 ## Not Started
 
 - `internal/domain/progression/` — chargen, level-up, grants
-- `internal/controller/` — turn loop, event application, RNG injection
 - `internal/adapters/` — UI, save/load, net
 
 ---
 
 ## Next Up
 
-Three end-to-end paths are complete and tested:
-1. `AttackIntent → events → Reduce → HP decremented`
-2. `ActivateIntent(Rage) → events → Reduce → EffectRaging + FeatureRaging on actor`
-3. `TurnStarted → reset budget; TurnBudgetSpent → usage tracked per cost type`
+Vertical stack, in order:
 
-Candidates for next slice:
-1. **Effect expiry** — wire `effect.Manager.Tick()` into the controller; emit `ExpireEffect` + `RemoveFeature` for features whose source effect expired
-2. **Raging dispel** — `Raging.Dispel()` tracks whether actor attacked or was attacked this turn; needs `OnTurnEnd` hook to check and emit `ExpireEffect` if dispel condition met
-3. **BeforeRoll/ModifyRoll/AfterRoll dispatch** — wire roll hooks into `ResolveAttackIntent`
-4. **Controller skeleton** — turn loop, RNG injection, `rules.Can*` wired to UI action gating
+1. **AI target selection** — `controller/ai.go` map iteration is non-deterministic; wire `targeting` + `rules` packages for proper target selection
+2. **Effect expiry** — emit `ExpireEffect` + `RemoveFeature` for features whose source effect expired; `effect.Manager.Tick()` already returns expired effects
+3. **Raging dispel** — `Raging.Dispel()` needs `OnTurnEnd` hook to check attack/attacked-this-turn and emit `ExpireEffect`
+4. **BeforeRoll/ModifyRoll/AfterRoll dispatch** — wire roll hooks into `ResolveAttackIntent`
+5. **TUI client** — replace `cmd/spsq` stub player loop with real terminal input; render snapshots
