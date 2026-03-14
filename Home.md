@@ -118,7 +118,11 @@ internal/
     sinks.go      // NopSink, CaptureSink, FileSink, RingBufferSink, MultiSink, spanSink
 
   testutil/
-    actor.go      // Actor stub; satisfies types.Combatant, resolve.Combatant, rules.TurnActor; With* builders; imports types/feature/effect only
+    actor.go      // Actor stub; satisfies resolve.Combatant, rules.TurnActor; With* builders
+    managers.go   // MockFeatureManager (type-asserts hook interfaces), MockEffectManager
+    features.go   // test feature helpers
+    items.go      // test item helpers
+    rng.go        // FixedRNG, FixedRNGVal, SeqRNG test helpers
 
   domain/
     types/
@@ -267,8 +271,8 @@ internal/
 ### Hard Constraints
 
 - `rand` → stdlib only, optionally dice
-- `testutil` → `types`, `feature`, `effect` (test helper; never imported by production code)
-- `types` → stdlib only
+- `testutil` → `types`, `hooks`, `items`, `dice` (test helper; never imported by production code)
+- `types` → stdlib, `dice`
 - `dice` → stdlib only (local `RNG` interface; never imports `rand`)
 - `state` → `types`, `feature`, `feature/class`, `feature/effects`, `effect`, `events`
 - `events` → `types`
@@ -313,32 +317,32 @@ It contains:
 
 It does NOT contain behavior.
 
-### FeatureSet
+### feature.Manager
 
-`FeatureSet` holds all active feature instances and pre-indexes them by hook interface for performance:
+`feature.Manager` is an interface holding all active feature instances with pre-indexed hook caches for performance:
 
 ```
-FeatureSet {
-    All          []feature.Feature   // all active instances
-
-    // pre-indexed hook caches (rebuilt on Add/Remove, never serialized):
-    BeforeAttack []hooks.BeforeAttack
-    OnHit        []hooks.OnHit
-    ModifyDamage []hooks.ModifyDamage
-    // ... etc
+Manager interface {
+    Add(f Feature); Remove(id) bool; Has(id) bool; Get(id) (Feature, bool)
+    All() []Feature
+    BeforeAttackHooks() []hooks.BeforeAttack
+    OnHitHooks() []hooks.OnHit
+    ModifyAttackingDamageHooks() []hooks.ModifyAttackingDamage
+    // ... one getter per hook type
 }
 ```
 
-`Add` and `Remove` maintain the caches via type assertion. Caches are derived state — never serialized.
+The concrete `manager` struct pre-indexes features by hook interface on every `Add`/`Remove` via `Rebuild()`. Caches are derived state — never serialized.
 
-### EffectManager
+### effect.Manager
 
-`EffectManager` mirrors `FeatureSet` for effects:
+`effect.Manager` is an interface for the actor's active effects:
 
 ```
-EffectManager {
-    All []effect.Effect   // all active instances
-    // lifecycle caches rebuilt on Add/Remove
+Manager interface {
+    Add(e *types.Effect); Has(t EffectType) bool
+    All() []*types.Effect; Tick() []types.Effect
+    RemoveConcentration() int
 }
 ```
 
@@ -794,9 +798,11 @@ Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMo
 
 ## Domain Tests
 
+- Tests live in the same package as the code they test (`package foo`, not `package foo_test`) — this gives direct access to unexported types and avoids artificial indirection
+- Exception: `hooks/constructors_test.go` stays `package hooks_test` to avoid an import cycle (`hooks` test → `testutil` → `hooks`)
 - Assert events
 - Assert final state
-- Use `rand.NewFixed(...)` or `rand.NewSeeded(...)` for deterministic dice
+- Use `testutil.FixedRNGVal` or `testutil.SeqRNG` for deterministic dice
 - Use `trace.NewCaptureSink()` to assert trace events or verify hook phases fired
 - Avoid full ActorView comparisons
 
