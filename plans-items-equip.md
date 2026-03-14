@@ -30,13 +30,8 @@ Implement inventory items as self-contained interface values, equipment slots, a
 
 ---
 
-## Remaining
+## Remaining Work
 
-### Step 1 — AI controller range check
+This plan is complete. Deferred items tracked in `docs/PROGRESS.md`.
 
-```go
-weapon := actor.EquippedWeapon()
-// weapon.Range() for target selection
-```
-
-Add unarmed fallback in the attack resolver when no weapon is equipped.
+---
