@@ -72,15 +72,16 @@ All events implement `EventKind() string`. Events use **present-tense** names �
 - `turn.go` — `TurnStarted`, `TurnEnded`, `TurnBudgetSpent` (`ActorID`, `Cost`, `Distance DistanceTiles`)
 
 ### `internal/domain/intent/`
-- `intents.go` — `IntentAttack` (`AttackerID`, `DefenderID`, `BaseDamage`, `DamageType`, `Cost ActionCost`), `IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentActivate` (`TargetActorID`, `FeatureInstanceID`)
+- `intents.go` — `IntentAttack` (`AttackerID`, `DefenderID`, `BaseDamage`, `DamageType`, `Cost ActionCost`), `IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentActivate` (`TargetActorID`, `FeatureInstanceID`), `IntentMove` (`TargetActorID`, `TargetPos`)
 
 ### `internal/domain/rules/`
 - `rules.go` — `Actor`, `TurnActor`, `Mover` interfaces; `AC(actor)`; `MaxActions`, `MaxAttacks`, `MaxMovement` (capacity stubs; will iterate features/effects for Extra Attack etc.); `CanAct`, `CanAttack`, `CanBonusAct`, `CanReact`, `CanUseMovement` query functions for pre-resolver UX gating
 
 ### `internal/domain/resolve/`
-- `resolve.go` — `RNG` interface, `Combatant` interface (`types.Combatant + Features() feature.Manager + Effects() effect.Manager`), `Ctx` (`RNG`, `Sink`, `ActorLookup`)
+- `resolve.go` — `RNG` interface, `Combatant` interface (`types.Combatant + Features() feature.Manager + Effects() effect.Manager`), `Ctx` (`RNG`, `Sink`, `ActorLookup`, `ActorPosLookup`)
 - `attack.go` — `ResolveAttackIntent`: actor lookup → `BeforeAttack` hooks → d20 roll → `OnHit` hooks → damage phase; emits `Attack`, `TurnBudgetSpent(action)`, `TurnBudgetSpent(attack)`, `DealDamage?`; defaults `Cost` to `CostAction` if unset
 - `activate.go` — `ResolveActivateIntent`: actor lookup → `findActivatable` → `CanActivate` → `Activate` (pure) → emits `TurnBudgetSpent` (if `result.Cost > 0`) + `ActivateFeature` + `ApplyEffect` per effect
+- `move.go` — `ResolveMoveIntent`: validates adjacency via `ActorPosLookup`, emits `TurnBudgetSpent{CostMovement}` + `Move`
 - `attack_test.go` — hit (4 events), miss (3 events), end-to-end reduce; uses `testutil.Actor` directly
 - `activate_test.go` — happy path (3 events: budget + activate + effect), no-uses guard, end-to-end reduce; uses `testutil.Actor` directly
 
@@ -131,19 +132,28 @@ All events implement `EventKind() string`. Events use **present-tense** names �
   - **Note:** map iteration is non-deterministic; AI target selection deferred to `targeting` + `rules`
 
 ### `internal/game/`
-- `command.go` — `Command{ActorID, Intent}`, `ServerEvent{Snapshot}`
+- `command.go` — `Command` interface (`Type() command`); `CommandIntent{ActorID, Intent}`; `CommandJoin{}`; `ServerEvent{Snapshot}`
 - `game.go` — `Game`, `Config`, `NewGame`, `AddController` (type-switches on `*PlayerController`/`*AIController`), `ActorLookup`
-- `server.go` — `Server`, `ServerCtx{Cancel, CancelReason}`, `Run` (perpetual mode-dispatch loop), `runCombatTurn`, `runExplorationTurn` (both type-switch on controller; exploration also checks for `"Engage"` event)
+- `server.go` — `Server` with `eventLoop` demux goroutine (routes `CommandIntent` to internal channel, responds to `CommandJoin` with cached snapshot); `snapshot()` updates cache under `sync.RWMutex`; `runCombatTurn`, `runExplorationTurn` read from internal intents channel
 - `turn.go` — `CurrentActor()` and `AdvanceTurn()` mode-aware; combat tracks round; exploration wraps index
 - `combat.go` — `CombatState`, `StartCombat` (calls `roll.SortedInitiative`), `EndCombat` stub
 - `exploration.go` — `ExplorationState`, `StartExploration` (calls `roll.SortedInitiative`), `EndExploration` stub
 - `mode.go` — `Mode` enum, `checkTransition()`, `allEnemiesDead()`, `allCombatants()`, `allEnemies()` (uses `rules.IsHostile`)
 - `apply.go` — `Apply` delegates to `state.Reduce` for each event
-- `route.go` — `Route` dispatches `IntentAttack` → `ResolveAttackIntent`, `IntentActivate` → `ResolveActivateIntent`
-- `snapshot.go` — `Snapshot`, `ActorSnapshot`, `CombatSnapshot`, `ExplorationSnapshot`; mode-gated population
+- `route.go` — `Route` dispatches `IntentAttack` → `ResolveAttackIntent`, `IntentActivate` → `ResolveActivateIntent`, `IntentMove` → `ResolveMoveIntent`
+- `snapshot.go` — `Snapshot`, `ActorSnapshot`, `WorldSnapshot`, `CombatSnapshot`, `ExplorationSnapshot`; mode-gated population; drains and resets `CaptureSink` each turn
+
+### `internal/client/`
+- `client.go` — `Client`; `New` sends `CommandJoin` on construction; `Next()` blocks on server events; `Attack`, `Wait`, `Move(Direction)`; `applySnapshot` builds `Frame` including glyph grid from `WorldSnapshot.ActorPos`
+
+### `internal/ui/tui/`
+- `model.go` — bubbletea root model; `waitForFrame` cmd; WASD movement; attack/wait/quit key bindings; three-panel layout
+- `sidebar.go` — actors in initiative order with HP, weapon, armor; `[P]` tag on player-controlled
+- `mapview.go` — renders glyph grid with height clamping
+- `logs.go` — viewport-based log panel
 
 ### `cmd/spsq/`
-- `main.go` — wires `state.Factory`, actors, `Game`, controllers, channels; starts server goroutine; stub player loop (sends `IntentAttack` on each player turn)
+- `main.go` — wires `state.Factory`, actors, `Game`, controllers, channels; starts server goroutine; runs bubbletea TUI
 
 ### `internal/domain/roll/`
 - `InitiativeRoller` interface, `Initiative()`, `SortedInitiative()` added — shared by combat and exploration
@@ -162,7 +172,7 @@ All events implement `EventKind() string`. Events use **present-tense** names �
 Vertical stack, in order:
 
 1. **AI target selection** — `controller/ai.go` map iteration is non-deterministic; wire `targeting` + `rules` packages for proper target selection
-2. **Effect expiry** — emit `ExpireEffect` + `RemoveFeature` for features whose source effect expired; `effect.Manager.Tick()` already returns expired effects
-3. **Raging dispel** — `Raging.Dispel()` needs `OnTurnEnd` hook to check attack/attacked-this-turn and emit `ExpireEffect`
-4. **BeforeRoll/ModifyRoll/AfterRoll dispatch** — wire roll hooks into `ResolveAttackIntent`
-5. **TUI client** — replace `cmd/spsq` stub player loop with real terminal input; render snapshots
+2. **UI attack targeting** — `model.go` hardcodes `types.ActorID(2)` as attack target; proper flow needs a targeting mode where the player selects from available targets exposed by the client
+3. **Effect expiry** — emit `ExpireEffect` + `RemoveFeature` for features whose source effect expired; `effect.Manager.Tick()` already returns expired effects
+4. **Raging dispel** — `Raging.Dispel()` needs `OnTurnEnd` hook to check attack/attacked-this-turn and emit `ExpireEffect`
+5. **BeforeRoll/ModifyRoll/AfterRoll dispatch** — wire roll hooks into `ResolveAttackIntent`
