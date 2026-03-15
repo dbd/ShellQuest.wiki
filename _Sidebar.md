@@ -1,0 +1,36 @@
+## ShellQuest
+
+**[Home](Home)** — Core architecture
+
+---
+
+### Domain Foundation
+- [Types & Dice](pkg-types)
+- [Events & Intent](pkg-events-intent)
+- [Hooks](pkg-hooks)
+- [State](pkg-state)
+
+### Domain Logic
+- [Rules & Targeting](pkg-rules-targeting)
+- [Resolve](pkg-resolve)
+- [Feature](pkg-feature)
+- [Effect](pkg-effect)
+
+### World & Content
+- [World](pkg-world)
+- [Items](pkg-items)
+- [Registry & Specs](pkg-registry)
+
+### Orchestration
+- [Game & Server](pkg-game)
+- [Controller](pkg-controller)
+- [Client & UI](pkg-client-ui)
+
+### Infrastructure
+- [Trace & Rand](pkg-trace)
+- [Testutil](pkg-testutil)
+
+---
+
+### Reference
+- [Progress](PROGRESS)
