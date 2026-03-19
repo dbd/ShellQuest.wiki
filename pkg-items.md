@@ -1,16 +1,16 @@
 # Items
 
-Packages: `internal/domain/items`, `internal/domain/specs`, and spec content
+Package: `internal/domain/items`
 
 ## Purpose
 
-The items package defines the item type system, the item registry, and concrete item implementations. The specs packages define static content (class specs, spell specs, item specs) keyed for registry lookup. Most spec directories are empty stubs — only class specs and one item (Dagger) are implemented.
+The items package defines the item type system and concrete item implementations.
+
+Items are **variable content** — unlike spells, features, or species, two items with the same `ItemKey` can differ in their tags and attributes. All tags and attributes are fixed at instantiation time by modifying the `ItemTemplate` before passing it to `NewItem()`. The UI and resolvers must read the actual item from the actor's inventory to know its complete state; the registry template is only the starting default.
 
 ---
 
-## internal/domain/items
-
-### Interfaces (`interfaces.go`)
+## Interfaces (`interfaces.go`)
 
 ```go
 type Weapon interface {
@@ -51,7 +51,9 @@ type Item interface {
 }
 ```
 
-### Item Struct (`item.go`)
+---
+
+## Item Struct (`item.go`)
 
 ```go
 type Item struct {
@@ -63,9 +65,22 @@ type Item struct {
 func NewItem(spec types.ItemTemplate) Item
 ```
 
-`Item` wraps a `types.ItemTemplate` with a runtime instance ID. Templates are shared; instances are unique.
+The caller modifies the template before passing it to `NewItem()`. All tags and attributes come from that template — they do not change after construction.
 
-### Registry (`registry.go`)
+### TODO: `With*` helpers on `ItemTemplate`
+
+`types.ItemTemplate` should gain functional modifier methods analogous to the `testutil.Actor` `With*` builders, so callsites can concisely construct variant items:
+
+```go
+// desired API — not yet implemented
+TemplateDagger().WithTags(types.Tags{types.Burning: struct{}{}})
+```
+
+This makes one-off item construction readable without manual struct field mutation.
+
+---
+
+## Registry (`registry.go`)
 
 ```go
 type Registry struct {
@@ -77,13 +92,15 @@ func (r *Registry) Get(key types.ItemKey) (types.ItemTemplate, bool)
 func RegisterDefaultItems(r *Registry)
 ```
 
-`RegisterDefaultItems` is the single call that populates the item registry. Currently it registers only the Dagger. The registry holds templates; new item instances are created via `NewItem(template)`.
+The registry holds the default template for each item key. `RegisterDefaultItems` currently registers only the Dagger. Callers retrieve the template, apply any `With*` modifications, then call `NewItem()`.
 
-### Armor Implementation (`armor.go`)
+---
+
+## Armor Implementation (`armor.go`)
 
 Implements the `Armor` interface. Reads `BaseAC` and `MaxDEXBonus` from the underlying `types.ItemTemplate`.
 
-### Weapon Implementation (`weapon.go`)
+## Weapon Implementation (`weapon.go`)
 
 Implements the `Weapon` interface. Reads damage dice, damage type, range, and properties from the `types.ItemTemplate`.
 
@@ -95,7 +112,7 @@ Implements the `Weapon` interface. Reads damage dice, damage type, range, and pr
 func TemplateDagger() types.ItemTemplate
 ```
 
-Returns the `ItemTemplate` for the dagger:
+Returns the default `ItemTemplate` for the dagger:
 - Category: `ItemWeapon`
 - Damage: 1d4 Piercing
 - Normal range: melee (1 tile / 5 feet)
@@ -130,67 +147,20 @@ The reducer `reduceEquipItem` moves the item into the equipment map. `reduceUneq
 
 ---
 
-## internal/domain/specs/class
-
-### ClassSpec (`spec.go`)
-
-```go
-type LevelGrant struct {
-    Level      int
-    FeatureKey types.FeatureKey
-    // additional grant fields
-}
-
-type ClassSpec struct {
-    Key     types.ClassKey
-    Name    string
-    HitDie  types.Die
-    Grants  []LevelGrant  // features granted at each level
-    // spellcasting profile, saving throw proficiencies, etc.
-}
-```
-
-### Barbarian (`specs/class/barbarian.go`)
-
-The Barbarian class spec is defined with levels 1–3 stubbed. Level 1 grants:
-- Rage (`FeatureRage`)
-- Unarmored Defense (planned — feature not yet implemented)
-
-Level 2 grants Reckless Attack (planned). Level 3 grants Primal Path choice (planned).
-
-The spec is loaded by `ClassRegistry.RegisterAll()`.
-
----
-
-## Empty Spec Directories
-
-| Directory | Status | Planned content |
-|-----------|--------|----------------|
-| `specs/spell/` | Empty | Spell specs (damage, range, components, save type) |
-| `specs/features/` | Empty | Standalone feature specs not attached to a class |
-| `specs/species/` | Empty | Species/race specs (Darkvision range, traits) |
-| `specs/items/` | Empty | Item templates defined in spec files |
-
-The `spells/` package at `internal/domain/spells/` is also empty — planned for spell implementations analogous to `feature/class/rage.go`.
-
----
-
 ## What Is Missing
 
+- **`With*` helpers on `ItemTemplate`** — no functional modifier methods yet; callers must mutate structs directly.
 - **Item content** — only Dagger exists; no swords, axes, bows, armor, shields, or consumables.
 - **Armor items** — no armor templates defined; equipping armor is coded but has no content to equip.
 - **Consumables** — no potion or scroll item type.
-- **Spell specs** — `specs/spell/` is empty; needed before spell resolver can be implemented.
-- **Species specs** — `specs/species/` is empty.
-- **Item specs directory** — `specs/items/` is empty; item templates currently live in `items/weapon/dagger.go` rather than a spec file.
 - **Item registry integration** — `Registry` exists but is not passed through `NewState`; items are not yet looked up from the registry during gameplay.
 
 ---
 
 ## Next Steps
 
+- Add `With*` functional modifiers to `types.ItemTemplate` (e.g. `WithTags`, `WithDamageDice`).
 - Add basic armor items (Leather Armor, Chain Mail) with correct `BaseAC` and `MaxDEXBonus`.
 - Add Short Sword and Longsword weapon templates.
 - Add a simple Healing Potion as a consumable item type.
-- Define spell specs in `specs/spell/` for Fire Bolt and Magic Missile.
 - Wire item registry into `Factory.NewState` so items can be looked up by key.

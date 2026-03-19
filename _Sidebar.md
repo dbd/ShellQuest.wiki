@@ -19,7 +19,8 @@
 ### World & Content
 - [World](pkg-world)
 - [Items](pkg-items)
-- [Registry & Specs](pkg-registry)
+- [Specs](pkg-specs)
+- [Registry](pkg-registry)
 
 ### Orchestration
 - [Game & Server](pkg-game)

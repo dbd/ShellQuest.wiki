@@ -586,11 +586,18 @@ They do not execute logic.
 ### Examples
 
 - `SpellSpec`
-- `ItemSpec`
 - `FeatureSpec`
 - `EffectSpec`
 - `SpeciesSpec`
 - `ClassSpec`
+
+---
+
+## Invariants vs Variable Content
+
+**Invariants** (spells, features, effects, species, classes) are fully defined by their spec. The UI can render them directly from the registry by key — a `SpellKey` is enough to display name, range, damage, components, etc.
+
+**Items are variable.** An item's tags and attributes are set at instantiation time by modifying the `ItemTemplate` before passing it to `NewItem()`. Two items with the same `ItemKey` can differ (e.g. a cursed sword vs a normal sword, or a weapon with a situational property added). The UI and resolvers **must read the actual item from the actor's inventory** to know its full state — the registry template is only the default starting point.
 
 ---
 

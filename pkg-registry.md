@@ -68,7 +68,7 @@ These sub-registries are planned but not yet implemented:
 Will hold `SpellSpec` values keyed by `types.SpellKey`. Needed before the spell resolver can look up spell parameters (damage dice, save type, range, components).
 
 ### ItemRegistry
-Will hold `types.ItemTemplate` values keyed by `types.ItemKey`. Currently items use a separate `items.Registry`; this will unify content lookup.
+Will hold default `types.ItemTemplate` values keyed by `types.ItemKey`, unifying the separate `items.Registry` under `domain/registry.Registry`. Unlike other spec registries, the template is only the starting default — callers apply `With*` modifiers before calling `NewItem()`, so the registry cannot be used to derive the full state of an item instance. For that, read the item from the actor's inventory.
 
 ### FeatureRegistry (spec side)
 Will hold `FeatureSpec` for standalone features not tied to a class (e.g., Feat: Great Weapon Master). Distinct from `feature.Registry` which holds behavior factories.
@@ -117,14 +117,11 @@ Controllers can look up class specs to inform AI decisions (e.g., "can this acto
 ## What Is Missing
 
 - **All registries except ClassRegistry** — SpellRegistry, ItemRegistry, FeatureRegistry, EffectRegistry, SpeciesRegistry are planned but not started.
-- **Barbarian spec completion** — levels 4–20 are not defined; only levels 1–3 are stubbed.
-- **Content for other classes** — only Barbarian has a spec; Fighter, Wizard, Rogue, etc. are not defined.
 
 ---
 
 ## Next Steps
 
 - Implement `SpellRegistry` and populate it with the first spell specs (Fire Bolt, Magic Missile) to unblock the spell resolver.
-- Complete Barbarian spec through level 5 (Extra Attack at level 5, Fast Movement at level 5).
 - Add `SpeciesRegistry` with Human and Elf as the first two species.
 - Unify `items.Registry` under `domain/registry.Registry` as `ItemRegistry`.
