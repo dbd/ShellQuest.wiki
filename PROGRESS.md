@@ -12,7 +12,6 @@ See package docs for what is implemented in each package.
 |------|-------|
 | `state.reduceGrantFeature` | Used for level-up grants; effect-spawned features bypass this via `reduceApplyEffect` |
 | BeforeRoll/ModifyRoll/AfterRoll dispatch | Hook caches exist in feature.Manager; not yet wired into attack pipeline |
-| Effect expiry → RemoveFeature | Game server must emit `RemoveFeature` for features whose EffectSrcID matches the expired effect; `effect.Manager.Tick()` already returns expired effects |
 | Raging dispel | `Raging.Dispel()` needs `OnTurnEnd` hook to check attack/attacked-this-turn and emit `ExpireEffect` |
 | `rules.Can*` wired into AI | Functions exist; AI controller calls them but doesn't use them to gate intents yet |
 | PlayerController proper blocking | Currently a sentinel; server reads cmd channel directly |
@@ -35,11 +34,10 @@ See package docs for what is implemented in each package.
 
 Vertical stack, in priority order:
 
-1. **Effect expiry loop** — wire `game.TickEffects()` into turn loop; emit `ExpireEffect` + `RemoveFeature` for expired effects
-2. **Roll hooks** — wire BeforeRoll/ModifyRoll/AfterRoll into `ResolveAttackIntent`
-3. **AI targeting** — wire `rules.CanAttack` and `targeting` package for deterministic target selection
-4. **UI targeting** — targeting cursor mode for player attack selection
-5. **Raging dispel** — `Raging.Dispel()` via `OnTurnEnd` hook dispatch
-6. **Attack bonus** — implement `rules.AttackBonus(actor)` using STR/DEX modifier + proficiency
-7. **Spell resolver** — `resolve_spell.go` for attack-roll + save spells
-8. **Reaction pipeline** — post-step-8 broadcast, collect reaction intents, process each
+1. **Roll hooks** — wire BeforeRoll/ModifyRoll/AfterRoll into `ResolveAttackIntent`
+2. **AI targeting** — wire `rules.CanAttack` and `targeting` package for deterministic target selection
+3. **UI targeting** — targeting cursor mode for player attack selection
+4. **Raging dispel** — `Raging.Dispel()` via `OnTurnEnd` hook dispatch
+5. **Attack bonus** — implement `rules.AttackBonus(actor)` using STR/DEX modifier + proficiency
+6. **Spell resolver** — `resolve_spell.go` for attack-roll + save spells
+7. **Reaction pipeline** — post-step-8 broadcast, collect reaction intents, process each
