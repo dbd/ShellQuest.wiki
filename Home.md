@@ -573,6 +573,12 @@ Reactions are **event-driven response windows**, not pipeline interrupts.
 
 # Content Model
 
+## SRD Compliance
+
+All game mechanics, features, spells, effects, conditions, and rules **must strictly comply with the D&D SRD 5.2.1**. Do not invent mechanics, abilities, or interactions that are not explicitly stated in the SRD. If a mechanic is not in the SRD, it does not belong in the codebase.
+
+---
+
 ## Specs Are Data Only
 
 All content specs live in:
