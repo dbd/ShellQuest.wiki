@@ -15,8 +15,8 @@ type World struct {
     ID      types.AreaID
     Width   int
     Height  int
-    Opaque  map[types.Pos]bool   // tiles that block line of sight
-    Blocked map[types.Pos]bool   // tiles that block movement
+    Opaque  map[types.Pos]struct{}   // tiles that block line of sight
+    Blocked map[types.Pos]struct{}   // tiles that block movement
     ActorPos map[types.ActorID]types.Pos  // actor → position
     Occupant map[types.Pos]types.ActorID  // position → actor (inverse index)
 }
@@ -27,11 +27,11 @@ type World struct {
 ### Construction
 
 ```go
-func New(id types.AreaID, width, height int) *World
-func NewSimpleWorld(width, height int) *World  // fills interior, walls on border
+func New(width, height int) *World        // auto-generates AreaID
+func NewSimpleWorld() *World              // hardcoded 20×20, walls on border
 ```
 
-`NewSimpleWorld` creates a rectangular room for testing and initial demos.
+`NewSimpleWorld` creates a rectangular 20×20 room for testing and initial demos. `New` auto-generates an `AreaID` via `types.NewAreaID()`.
 
 ### Tile Modification
 
@@ -65,12 +65,12 @@ func (w *World) ActorsInArea(center types.Pos, radius int) []types.ActorID
 ## Spatial Queries (`distance.go`)
 
 ```go
-func Distance(a, b types.Pos) int   // Chebyshev distance (max of |dx|, |dy|)
-func IsAdjacent(a, b types.Pos) bool  // Distance == 1
-func InRange(a, b types.Pos, r int) bool  // Distance <= r
+func (w *World) Distance(start, end types.Pos) types.DistanceTiles  // Chebyshev distance
+func (w *World) IsAdjacent(start, end types.Pos) bool               // Distance == 1
+func (w *World) InRange(start types.Pos, radius int) []types.Pos    // all positions within radius
 ```
 
-Chebyshev distance means diagonal moves cost the same as cardinal moves. This matches standard D&D 5e grid movement.
+All are methods on `*World`. Chebyshev distance means diagonal moves cost the same as cardinal moves. This matches standard D&D 5e grid movement. `InRange` returns all in-bounds positions within the Chebyshev radius, not a bool.
 
 ---
 
@@ -105,24 +105,12 @@ func (w *World) Swap(a, b types.ActorID) error
 
 ## Integration with State
 
-The `World` is stored directly on `State`:
+The `World` is stored directly on `State` as `*world.World`. Position is not stored on `Actor` — it is always queried from `World`. This avoids position duplication and ensures a single source of truth for spatial state.
+
+The game provides `ActorPosLookup` to resolvers directly as `g.state.World.PosOf`:
 
 ```go
-type State struct {
-    Actors  map[types.ActorID]*Actor
-    Features feature.Registry
-    World   *world.World
-}
-```
-
-Position is not stored on `Actor` — it is always queried from `World`. This avoids position duplication and ensures a single source of truth for spatial state.
-
-The game server provides `ActorPosLookup` to resolvers by wrapping `State.World.PosOf`:
-
-```go
-game.ActorPosLookup = func(id types.ActorID) (types.Pos, bool) {
-    return game.state.World.PosOf(id)
-}
+ctx.ActorPosLookup = g.state.World.PosOf
 ```
 
 ---

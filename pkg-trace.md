@@ -38,34 +38,52 @@ Trace events split into two tiers based on whether they should reach the UI:
 - Used for developer diagnostics: hook dispatch sequences, intent routing, internal state.
 
 ```go
-type Level int
+type Level uint8
 
 const (
-    LevelDebug Level = iota
-    LevelInfo
-    LevelWarn
-    LevelError
+    Debug Level = iota
+    Info
+    Warn
+    Error
 )
 
-type EventType string  // typed event names
+type EventType int
+
+const (
+    EventInstant  EventType = iota
+    EventSpanStart
+    EventSpanEnd
+)
 
 type Event interface {
+    Scope() string
     Level() Level
+    Kind() string
+    String() string
+    SpanID() uint64
+    ParentSpanID() uint64
+    Type() EventType
+    SetSpanID(uint64)
+    SetParentSpanID(uint64)
+    SetType(EventType)
     SendToBridge() bool
-    // event-type-specific accessors
 }
 
 type EventRaw struct {
-    Lvl   Level
-    Scp   string  // scope (e.g., "combat", "spell")
-    Name  string
-    Fields map[string]any
+    SpanId       uint64
+    ParentSpanId uint64
+    EventType    EventType
+    Lvl          Level
+    Scp          string
+    Name         string
+    Fields       map[string]any
+    Timestamp    time.Time  // auto-populated by CaptureSink if zero
 }
 
-func (e EventRaw) SendToBridge() bool { return false }
+func (e *EventRaw) SendToBridge() bool { return false }  // debug events stay server-side
 ```
 
-Scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeMove`, `ScopeTurn`, etc.
+Scope constants: `ScopeAction`, `ScopeCombat`, `ScopeSpell`, `ScopeMovement`, `ScopeAI`, `ScopeHook`, `ScopeGame`.
 
 ### Sink Interface
 
@@ -88,7 +106,7 @@ type Sink interface {
 | Sink | Description |
 |------|-------------|
 | `NopSink` | Discards all events; used in tests and when no observability is needed |
-| `CaptureSink` | Accumulates events in memory; `Drain()` returns and clears them; used by game to collect turn events for snapshot |
+| `CaptureSink` | Accumulates events in `Events []Event` public field; `Reset()` clears the slice; used by game to collect turn events for snapshot |
 | `FileSink` | Writes `EventRaw` events to a file as JSON lines |
 | `RingBufferSink` | Fixed-capacity circular buffer; newest events overwrite oldest; feeds UI log |
 | `MultiSink` | Fan-out sink; emits to multiple child sinks |
@@ -103,7 +121,7 @@ ringSink    := trace.NewRingBufferSink(200)
 sink        := trace.NewMultiSink(captureSink, fileSink, ringSink)
 ```
 
-After each turn, the game calls `captureSink.Drain()` and includes the events in the snapshot's `Log` field for the UI.
+After each turn, the game reads `captureSink.Events`, filters by `SendToBridge()`, then calls `captureSink.Reset()`. The filtered events are included in the snapshot's `LogEvents` field for the UI.
 
 ### Only Game Constructs Sinks
 

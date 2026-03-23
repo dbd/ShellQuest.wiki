@@ -24,15 +24,16 @@ ApplyEffect event
     → FeatureTypeKeyForEffect(type) → spawn behavior feature via registry
     → Manager (feature) .Add(feature)
 
-Each turn:
-  → Manager (effect) .Tick() → returns []types.Effect (expired)
-  → caller emits ExpireEffect + RemoveFeature events for each
-
-ExpireEffect event
-  → reduceExpireEffect
-    → Manager.Remove(effectID)
-    → RemoveByFeatureSource(effectID) on feature manager
+Each turn (via TickEffects domain event, emitted by ResolveEndTurnIntent):
+  → reduceTickEffects
+    → actor.tickEffects()
+      → Manager (effect) .Tick() → returns []types.Effect (expired copies)
+    → for each expired effect:
+        → RemoveFeature where EffectSrcID matches (if FeatureInstanceID is set)
+        → Remove effect directly
 ```
+
+Expiry is handled inline in the `reduceTickEffects` reducer — no separate `ExpireEffect` events are emitted for the tick path.
 
 ---
 
@@ -40,22 +41,24 @@ ExpireEffect event
 
 ```go
 type Manager interface {
-    Add(e types.Effect)
-    Remove(id int64)
-    RemoveByIndex(i int)
-    RemoveByFeatureSource(effectID int64)
-    RemoveByActorSource(actorID types.ActorID)
-    RemoveConcentration()
-    Has(t types.EffectType) bool
-    Get(t types.EffectType) (types.Effect, bool)
-    GetAll(t types.EffectType) []types.Effect
-    All() []types.Effect
+    Add(effect *types.Effect)                              // pointer
+    RemoveByIndex(index int)
+    Remove(effectType types.EffectType) int                // by EffectType string, returns count removed
+    RemoveByFeatureSource(source types.FeatureInstanceID) int  // by FeatureInstanceID, returns count removed
+    RemoveByActorSource(source types.ActorID) int
+    RemoveConcentration() int                              // returns count removed
+    Has(effectType types.EffectType) bool
+    Get(effectType types.EffectType) *types.Effect         // returns pointer
+    GetAll(effectType types.EffectType) []*types.Effect    // returns pointer slice
+    All() []*types.Effect                                  // returns pointer slice
     Count() int
-    Tick() []types.Effect  // returns expired effects
+    Tick() []types.Effect                                  // returns value copies of expired effects
     IsConcentrating() bool
-    Extend(id int64, ticks int)
+    Extend(effectType types.EffectType, additionalDuration int) int
 }
 ```
+
+`Add` takes a pointer. `Remove` takes `EffectType` (not `int64`) and returns the count removed. `RemoveByFeatureSource` takes `types.FeatureInstanceID` (not `int64`). `Get`, `GetAll`, and `All` return pointers.
 
 ### Tick()
 
@@ -63,30 +66,32 @@ type Manager interface {
 func (m *manager) Tick() []types.Effect
 ```
 
-`Tick()` decrements the duration counter on each effect. Effects that reach zero duration are removed from the manager and returned as a slice of copies. The **caller** — the game server's turn loop — receives this slice and is responsible for emitting:
-- `ExpireEffect{TargetID, EffectInstanceID}` for each expired effect.
-- `RemoveFeature{TargetID, FeatureInstanceID}` for each feature whose `EffectSrcID` matches the expired effect.
-
-This separation keeps `Tick()` pure — it mutates the manager's internal state but produces no events itself.
-
-**This loop is not yet wired in the game server.** Effects do not currently expire.
+`Tick()` decrements the duration counter on each effect. Effects that reach zero duration are removed from the manager and returned as value copies. The `reduceTickEffects` reducer receives this slice and handles feature cleanup and effect removal inline.
 
 ### RemoveByFeatureSource
 
 ```go
-func (m *manager) RemoveByFeatureSource(effectID int64)
+func (m *manager) RemoveByFeatureSource(source types.FeatureInstanceID) int
 ```
 
-Removes all features from the feature manager whose `EffectSrcID` matches the expired effect's ID. This is how feature cleanup is linked to effect expiry — no explicit list of "features spawned by this effect" needs to be maintained.
+Removes all effects whose associated feature source matches the given `FeatureInstanceID`. Returns the count of effects removed.
 
 ### Concentration Tracking
 
 ```go
 func (m *manager) IsConcentrating() bool
-func (m *manager) RemoveConcentration()
+func (m *manager) RemoveConcentration() int
 ```
 
-An actor can only concentrate on one effect at a time. `RemoveConcentration()` removes the current concentration effect. This is called when a new concentration effect is applied or when the actor takes damage and fails a concentration check (check not yet implemented).
+An actor can only concentrate on one effect at a time. `RemoveConcentration()` removes the current concentration effect and returns the count removed. This is called when a new concentration effect is applied or when the actor takes damage and fails a concentration check (check not yet implemented).
+
+### Extend
+
+```go
+func (m *manager) Extend(effectType types.EffectType, additionalDuration int) int
+```
+
+Extends the duration of all effects matching the given `EffectType` by `additionalDuration` ticks. Returns the count of effects extended.
 
 ---
 
@@ -128,16 +133,14 @@ Some effects influence rules-level queries (AC, movement speed, etc.) without go
 
 ## What Is Missing
 
-- **Effect expiry loop** — `effect.Manager.Tick()` is not called in the game server turn loop; effects never expire.
 - **Most condition behaviors** — Charmed, Poisoned, Frightened, Restrained, etc. have no `FeatureTypeKeyForEffect` mapping and no corresponding feature implementations.
 - **Concentration check** — no saving throw triggered when a concentrating actor takes damage.
-- **`RemoveByFeatureSource`** — this method exists on the effect Manager but the wiring from effect expiry → feature cleanup is not implemented in the game server.
+- **Most conditions have no feature mapping** — only `EffectRaging` is mapped to a behavior feature.
 
 ---
 
 ## Next Steps
 
-- Wire `game.TickEffects()` into the game server turn loop to call `actor.Effects().Tick()` and emit `ExpireEffect` + `RemoveFeature` events.
 - Implement `FeatureTypeKeyForEffect` mappings for conditions like Charmed and Poisoned.
 - Implement the corresponding passive features for those conditions.
 - Add concentration check (Constitution saving throw) when a concentrating actor takes damage.

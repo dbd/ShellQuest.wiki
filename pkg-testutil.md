@@ -20,46 +20,49 @@ The main export is a configurable actor stub that satisfies multiple interfaces:
 
 ```go
 type Actor struct {
-    // all fields exported for direct construction if needed
-    id       types.ActorID
-    name     string
-    hp, maxHP int
-    stats    types.Stats
-    budget   types.TurnBudget
-    movement types.DistanceTiles
-    // feature and effect managers
-    // inventory and equipment
+    // all fields exported for direct construction
+    ActorID     types.ActorID
+    BaseStats   types.Stats
+    HP          int
+    MaxHP       int
+    Classes     map[types.ClassKey]int
+    Feats       *MockFeatureManager
+    Effs        *MockEffectManager
+    BaseMoveSpd types.DistanceFeet
+    Budget      types.TurnBudget
+    Equip       types.ActorEquipment
+    Inv         types.Inventory
+    Armor       items.Armor
+    Weapon      items.Weapon
 }
 ```
 
 Interfaces satisfied:
-- `types.Combatant` — ID, Name, HP, MaxHP, Stats
-- `resolve.Combatant` — additionally Features, Effects, Inventory, Equipment
-- `rules.TurnActor` — additionally TurnBudget
-- `rules.Mover` — additionally Movement
+- `types.Combatant` — `ID()`, `IsDead()`, `Stats()`, `TurnBudget()`, `ClassLevel()`
+- `resolve.Combatant` — additionally all hook accessor methods and `Equipment()`/`Inventory()`
+- `rules.Mover` — `TurnBudget()`, `Movement()`
+- `rules.Equipper` — `EquippedArmor()`, `EquippedWeapon()`, `Stats()`
 
-### Builder Pattern
+### Constructor and Builders
 
 ```go
-func NewActor(id types.ActorID) *Actor
+func NewMockActor(id types.ActorID) *Actor   // creates actor with empty MockFeatureManager and MockEffectManager
 
 func (a *Actor) WithStats(s types.Stats) *Actor
-func (a *Actor) WithHP(hp, maxHP int) *Actor
-func (a *Actor) WithClasses(classes ...types.ClassKey) *Actor
-func (a *Actor) WithFeature(f feature.Feature) *Actor
-func (a *Actor) WithMovement(m types.DistanceTiles) *Actor
+func (a *Actor) WithClasses(c map[types.ClassKey]int) *Actor
+func (a *Actor) WithFeature(f any) *Actor      // adds to MockFeatureManager
+func (a *Actor) WithMovement(d types.DistanceFeet) *Actor
 func (a *Actor) WithTurnBudget(b types.TurnBudget) *Actor
-func (a *Actor) WithInventory(items ...items.Item) *Actor
-func (a *Actor) WithEquipment(slot EquipmentSlot, item items.Item) *Actor
+func (a *Actor) WithArmor(s items.Armor) *Actor
+func (a *Actor) WithWeapon(s items.Armor) *Actor  // note: bug — sets Armor, not Weapon
 ```
 
 Builders return the same `*Actor` for chaining:
 
 ```go
-actor := testutil.NewActor(types.ActorID(1)).
+actor := testutil.NewMockActor(types.ActorID(1)).
     WithStats(types.Stats{STR: 16, CON: 15}).
-    WithHP(20, 20).
-    WithFeature(testFeature)
+    WithFeature(someHook)
 ```
 
 Prefer `testutil.Actor` over defining local actor wrapper types in individual test files.

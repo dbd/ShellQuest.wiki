@@ -14,6 +14,7 @@ The controller package defines the per-actor decision interface. Each actor in t
 
 ```go
 type Controller interface {
+    ID() types.ActorID
     NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
 }
 ```
@@ -47,16 +48,21 @@ The controller receives a `*state.State` and `*registry.Registry` for read-only 
 ## PlayerController (`player.go`)
 
 ```go
-type PlayerController struct{}
+type PlayerController struct {
+    actorID types.ActorID
+}
 
-func (p *PlayerController) NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error) {
+func NewPlayer(id types.ActorID) *PlayerController
+
+func (c PlayerController) ID() types.ActorID { return c.actorID }
+func (c PlayerController) NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error) {
     return nil, nil  // sentinel
 }
 ```
 
-`PlayerController` is a sentinel. It always returns `nil, nil`. The game server does not call `NextIntent` for player actors — instead, the server reads from the `cmds` channel directly when it is the player's turn.
+`PlayerController` is a sentinel. It always returns `nil, nil`. The game server does not call `NextIntent` for player actors — instead, it reads from the `cmds` channel directly when it is the player's turn.
 
-This is a known design gap. The intended architecture would have `PlayerController` block on `Send()` from the game server (as described in the project memory). The current implementation shortcuts this by having the server distinguish player actors and handle them directly without going through the controller interface.
+This is a known design gap. The intended architecture would have `PlayerController` block on a channel send from the server. The current implementation shortcuts this by having the server distinguish player actors and handle them directly without going through the controller interface.
 
 ---
 
@@ -64,18 +70,22 @@ This is a known design gap. The intended architecture would have `PlayerControll
 
 ```go
 type AIController struct {
-    ActorID types.ActorID
+    actorID types.ActorID
 }
 
-func (ai *AIController) NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
+func NewAI(id types.ActorID) *AIController
+
+func (c AIController) ID() types.ActorID { return c.actorID }
+func (c AIController) NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
 ```
 
 The AI controller uses a simple distance-based combat strategy:
 
-1. Get the actor's position from `turn.State.World`.
-2. Iterate all other actors in the state.
-3. For each potential target:
-   - If `IsAdjacent`: emit `IntentAttack` (melee).
+1. Find self and target by iterating `turn.State.Actors`.
+2. Gate on `rules.HasAction(actor) && rules.HasAttack(actor)` — return nil if either is exhausted.
+3. Check distance to target:
+   - If `distance == 1`: emit `IntentMove` (bug — should be `IntentAttack`; the distance==1 branch moves instead of attacks).
+   - If `distance <= 1`: emit `IntentAttack` (unreachable given the check above).
    - If within weapon normal range: emit `IntentAttack`.
    - If within weapon long range: emit `IntentAttack{Disadvantage: true}`.
    - Otherwise: return nil (cannot reach).
@@ -83,8 +93,8 @@ The AI controller uses a simple distance-based combat strategy:
 ### Known Issues
 
 - **Map iteration is non-deterministic** — iterating `state.Actors` (a `map`) for target selection produces different results each call. In combat with multiple enemies, the AI may switch targets randomly.
-- **`rules.Can*` not gated** — the AI does not check `rules.CanAttack()` before issuing an `IntentAttack`. If the actor has already used its action, the resolver will reject the intent but the AI will still attempt it.
-- **No movement** — the AI does not emit `IntentMove` to close distance; if no target is adjacent or in range, it passes immediately.
+- **Melee distance bug** — at `distance == 1` the AI emits `IntentMove` instead of `IntentAttack`; adjacent targets are never attacked via this path.
+- **No movement** — the AI does not emit `IntentMove` to close distance when no target is in range; it passes immediately.
 - **No exploration behavior** — the AI has no exploration strategy; it only acts in combat.
 
 ---
@@ -103,17 +113,17 @@ The `TurnCtx` uses `*state.State` and `*registry.Registry` directly rather than 
 ## What Is Missing
 
 - **PlayerController proper blocking** — player controller should block on a channel send from the server; currently the server bypasses it entirely.
-- **`rules.Can*` gating in AI** — AI should call `rules.CanAttack(actor)` before issuing attack intents.
 - **Deterministic target selection** — AI should use `targeting.Filter` and a deterministic ordering (e.g., nearest, lowest HP) instead of map iteration.
 - **AI movement** — AI should emit `IntentMove` to close distance when no target is in range.
+- **AI melee fix** — the `distance == 1` branch should emit `IntentAttack`, not `IntentMove`.
 - **Exploration AI** — no wandering, patrolling, or area awareness in exploration mode.
-- **Reaction controller** — no mechanism for non-active controllers to respond to reaction triggers.
+- **Reaction controller** — no mechanism for non-active controllers to respond to reaction triggers (currently AI reaction is handled in `Server.collectReactions`, bypassing the controller interface).
 
 ---
 
 ## Next Steps
 
-- Wire `rules.CanAttack(actor)` check into `AIController.NextIntent` before issuing attack intents.
+- Fix the `distance == 1` melee branch in `AIController` to emit `IntentAttack`.
 - Implement deterministic target selection: sort candidates by distance (Chebyshev), break ties by ActorID for determinism.
 - Add `IntentMove` generation in the AI: if no target in range, find the nearest enemy and move one tile toward it.
 - Implement proper `PlayerController` blocking via a `chan intent.Intent` passed in at construction, sent to by the server when the player submits a command.

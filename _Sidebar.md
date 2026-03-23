@@ -5,7 +5,8 @@
 ---
 
 ### Domain Foundation
-- [Types & Dice](pkg-types)
+- [Types](pkg-types)
+- [Dice](pkg-dice)
 - [Events & Intent](pkg-events-intent)
 - [Hooks](pkg-hooks)
 - [State](pkg-state)

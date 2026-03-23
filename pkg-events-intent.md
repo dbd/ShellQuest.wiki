@@ -31,29 +31,26 @@ type Event interface {
 }
 ```
 
-All domain events implement this interface. The kind string is used for logging and diagnostics, not for dispatch (reducers use type switches).
+All domain events implement this interface. Each event type returns a typed string constant (e.g., `TypeAttack = "TypeAttack"`). The kind string is used for logging and diagnostics, not for dispatch (reducers use type switches).
 
 ### Combat Events (`combat.go`)
 
 ```go
 type Attack struct {
-    AttackerID  types.ActorID
-    DefenderID  types.ActorID
-    Hit         bool
-    Damage      int
-    DamageType  types.DamageType
-    // additional fields for reaction window context
+    AttackerID types.ActorID
+    DefenderID types.ActorID
 }
 
 type DealDamage struct {
-    TargetID   types.ActorID
+    AttackerID types.ActorID
+    DefenderID types.ActorID
     Amount     int
     DamageType types.DamageType
 }
 
 type HitPointsChanged struct {
     ActorID types.ActorID
-    OldHP   int
+    Delta   int
     NewHP   int
 }
 
@@ -62,41 +59,52 @@ type ActorDied struct {
 }
 ```
 
-**`events.Attack` is emitted on both hit and miss.** On a miss the reducer is a no-op, but the event is still emitted so the controller can open reaction windows (e.g., Shield spell). This is intentional — reaction windows are driven by events, not outcomes.
+**`events.Attack` is emitted on both hit and miss.** The reducer is a no-op; the event is still emitted so the controller can open reaction windows (e.g., Shield spell). Reaction windows are driven by events, not outcomes.
 
 ### Effect Events (`effects.go`)
 
 ```go
 type ApplyEffect struct {
-    TargetID   types.ActorID
-    EffectType types.EffectType
-    Duration   types.Duration
-    // source, concentration flag, etc.
+    TargetID        types.ActorID
+    SourceActorID   types.ActorID
+    SourceFeatureID types.FeatureInstanceID
+    EffectType      types.EffectType
 }
 
 type ExpireEffect struct {
-    TargetID         types.ActorID
-    EffectInstanceID int64
+    TargetID        types.ActorID
+    SourceActorID   types.ActorID
+    SourceFeatureID types.FeatureInstanceID
+    EffectType      types.EffectType
+}
+
+type TickEffects struct {
+    ActorID types.ActorID
 }
 ```
+
+**`TickEffects`** is emitted by `ResolveEndTurnIntent`. The reducer calls `EffectManager.Tick()` and removes expired effects along with any features they spawned, all inline.
 
 ### Feature Events (`feature.go`)
 
 ```go
 type GrantFeature struct {
-    TargetID   types.ActorID
-    FeatureKey types.FeatureKey
-    // source class, level, etc.
+    TargetID     types.ActorID
+    SourceActorID types.ActorID
+    InstanceID   types.FeatureInstanceID
+    Key          types.FeatureKey
 }
 
 type RemoveFeature struct {
-    TargetID          types.ActorID
-    FeatureInstanceID types.FeatureInstanceID
+    TargetID   types.ActorID
+    InstanceID types.FeatureInstanceID
 }
 
 type ActivateFeature struct {
-    TargetID          types.ActorID
-    FeatureInstanceID types.FeatureInstanceID
+    TargetID      types.ActorID
+    SourceActorID types.ActorID
+    InstanceID    types.FeatureKey
+    Key           types.FeatureKey
 }
 ```
 
@@ -112,15 +120,25 @@ type UnequipItem struct {
     TargetID types.ActorID
     ItemID   types.ItemInstanceID
 }
+
+type DisposeItem struct {
+    TargetID types.ActorID
+    ItemID   types.ItemInstanceID
+}
+
+type GrantItem struct {
+    TargetID types.ActorID
+    ItemID   types.ItemInstanceID
+}
 ```
 
 ### Move Events (`move.go`)
 
 ```go
 type Move struct {
-    ActorID types.ActorID
-    From    types.Pos
-    To      types.Pos
+    TargetActorID types.ActorID
+    TargetPos     types.Pos
+    FromPos       types.Pos
 }
 ```
 
@@ -128,11 +146,13 @@ type Move struct {
 
 ```go
 type TurnStarted struct {
-    ActorID types.ActorID
+    ActorID    types.ActorID
+    TurnNumber int
 }
 
 type TurnEnded struct {
-    ActorID types.ActorID
+    ActorID    types.ActorID
+    TurnNumber int
 }
 
 type TurnBudgetSpent struct {
@@ -142,9 +162,20 @@ type TurnBudgetSpent struct {
 }
 ```
 
+### Reaction Events
+
+```go
+type Negate struct {
+    SourceActorID types.ActorID
+    Reason        string
+}
+```
+
+**`Negate`** is emitted by `ResolveReactIntent` when a reaction negates an action (e.g., Shield spell blocks an attack).
+
 ### Naming Convention
 
-All events use present-tense names: `Attack`, `Move`, `GrantFeature`. They are pipeline instructions applied by reducers, not historical records. The past tense is avoided to prevent confusion with audit logs or event store semantics.
+All events use present-tense names: `Attack`, `Move`, `GrantFeature`. They are pipeline instructions applied by reducers, not historical records. Past tense is avoided to prevent confusion with audit logs or event store semantics.
 
 ---
 
@@ -154,11 +185,11 @@ All events use present-tense names: `Attack`, `Move`, `GrantFeature`. They are p
 
 ```go
 type Intent interface {
-    Intent() string
+    Name() string
 }
 ```
 
-Intents are plain structs. The `Intent()` method returns a string label for logging.
+Intents are plain structs. The `Name()` method returns a string label for logging.
 
 ### All Intent Types
 
@@ -169,29 +200,8 @@ type IntentAttack struct {
     BaseDamage   int
     DamageType   types.DamageType
     Cost         types.ActionCost  // defaults to CostAction if zero
-    Advantage    bool
     Disadvantage bool
-}
-
-type IntentEffect struct {
-    TargetID   types.ActorID
-    EffectType types.EffectType
-    Duration   types.Duration
-}
-
-type IntentDamage struct {
-    TargetID   types.ActorID
-    Amount     int
-    DamageType types.DamageType
-}
-
-type IntentCapabilities struct {
-    ActorID types.ActorID
-}
-
-type IntentFeatureGrant struct {
-    TargetID   types.ActorID
-    FeatureKey types.FeatureKey
+    // additional fields
 }
 
 type IntentActivate struct {
@@ -205,9 +215,32 @@ type IntentMove struct {
 }
 
 type IntentEquip struct {
-    TargetActorID types.ActorID
+    TargetActorID  types.ActorID
     ItemInstanceID types.ItemInstanceID
 }
+
+type IntentReact struct {
+    ReactorActorID    types.ActorID
+    InitiatorActorID  types.ActorID
+    ReactorPos        types.Pos
+    InitiatorPos      types.Pos
+    InitiatorFromPos  types.Pos
+    Trigger           types.ReactionTrigger
+    FeatureInstanceID types.FeatureInstanceID
+}
+
+type IntentEndTurn struct {
+    TargetActorID types.ActorID
+}
+```
+
+The following intents exist but are used internally by `ActivationResult` / `ReactionResult`, not directly routed through `game.Route()`:
+
+```go
+type IntentEffect struct { ... }
+type IntentDamage struct { ... }
+type IntentCapabilities struct { ... }
+type IntentFeatureGrant struct { ... }
 ```
 
 Intents flow into `game.Route()`, which dispatches to the appropriate resolver in `internal/domain/resolve`. Resolvers return `[]events.Event`.
@@ -216,9 +249,8 @@ Intents flow into `game.Route()`, which dispatches to the appropriate resolver i
 
 ## What Is Missing
 
-- **Reaction intents** — no `IntentReact` or `IntentShield` yet; needed for the reaction pipeline.
 - **Spell intents** — no `IntentCast`; the spell resolver is not yet started.
-- **More combat events** — no `SavingThrow`, `ConcentrationCheck`, `Death save` events yet.
+- **More combat events** — no `SavingThrow`, `ConcentrationCheck`, or death save events yet.
 - **Condition-specific events** — no events for individual condition application beyond `ApplyEffect`.
 
 ---
@@ -226,5 +258,4 @@ Intents flow into `game.Route()`, which dispatches to the appropriate resolver i
 ## Next Steps
 
 - Add `IntentCast` when `resolve_spell.go` is implemented.
-- Add `IntentReact` and the reaction pipeline post-step-8 broadcast.
 - Add `SavingThrow` event for spells and effects that call for saves.

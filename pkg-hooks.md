@@ -10,6 +10,7 @@ The hooks package defines all behavioral interfaces that features implement. It 
 - Hooks never import `state` — they receive pre-computed values, never look up actor state themselves.
 - Hooks never import `internal/rand` — they use the local `hooks.RNG` interface.
 - Effects never implement hook interfaces — only features do.
+- All hook method signatures use pointer-receiver contexts and return `error`.
 
 ---
 
@@ -31,35 +32,32 @@ Having a local interface keeps the hooks package dependency-free — it can be i
 
 These hooks wrap every d20 roll. They are cached in the feature manager but not yet wired into the attack pipeline.
 
+`RollCtx` and `RollResult` are interfaces, not structs. Hook methods have no return value.
+
 ```go
-type RollCtx struct {
-    RNG    RNG
-    // roll parameters
+type RollCtx interface {
+    SetAdvantage()
+    SetDisadvantage()
+    AddFlatBonus(bonus int)
+    SetForceReroll()
+    GetRawRoll() int
+    IsCancelled()
 }
 
-type RollResult struct {
-    Value int
-    // modifiers applied
+type RollResult interface {
+    TotalRoll() int
+    IsNatural20() bool
+    IsNatural1() bool
 }
 
-type BeforeRoll interface {
-    BeforeRoll(ctx RollCtx) RollCtx
-}
-
-type ModifyRoll interface {
-    ModifyRoll(ctx RollCtx, result RollResult) RollResult
-}
-
-type AfterRoll interface {
-    AfterRoll(ctx RollCtx, result RollResult)
-}
+type BeforeRoll interface{ BeforeRoll(ctx RollCtx) }
+type ModifyRoll interface{ ModifyRoll(ctx RollCtx) }
+type AfterRoll interface{ AfterRoll(result RollResult) }
 ```
 
 ---
 
-## All Hook Interfaces (`interfaces.go`)
-
-### Base
+## Base Interface
 
 ```go
 type Feature interface {
@@ -67,21 +65,33 @@ type Feature interface {
 }
 ```
 
-All hook interfaces embed `Feature` implicitly (by convention — they are checked by type assertion).
+All hook interfaces embed `Feature` explicitly.
+
+---
+
+## All Hook Interfaces (`interfaces.go`)
 
 ### Turn Lifecycle
 
 ```go
 type OnTurnStart interface {
-    OnTurnStart(ctx TurnCtx) []events.Event
+    Feature
+    OnTurnStart(ctx *TurnCtx) error
 }
 
 type OnTurnEnd interface {
-    OnTurnEnd(ctx TurnCtx) []events.Event
+    Feature
+    OnTurnEnd(ctx *TurnCtx) error
 }
 
 type OnRest interface {
-    OnRest(ctx RestCtx) []events.Event
+    Feature
+    OnRest(ctx *RestCtx) error
+}
+
+type ModifyTurnBudget interface {
+    Feature
+    ModifyTurnBudget(ctx *TurnCtx) error
 }
 ```
 
@@ -89,15 +99,13 @@ type OnRest interface {
 
 ```go
 type BeforeAction interface {
-    BeforeAction(ctx ActionCtx) ActionCtx
+    Feature
+    BeforeAction(ctx *ActionCtx) error
 }
 
 type AfterAction interface {
-    AfterAction(ctx ActionCtx)
-}
-
-type ModifyTurnBudget interface {
-    ModifyTurnBudget(budget types.TurnBudget) types.TurnBudget
+    Feature
+    AfterAction(ctx *ActionCtx) error
 }
 ```
 
@@ -105,31 +113,33 @@ type ModifyTurnBudget interface {
 
 ```go
 type BeforeAttack interface {
-    BeforeAttack(ctx AttackCtx) AttackCtx
+    Feature
+    BeforeAttack(ctx *AttackCtx) error
 }
 
 type OnHit interface {
-    OnHit(ctx AttackCtx) AttackCtx
+    Feature
+    OnHit(ctx *AttackCtx) error
 }
 
 type BeforeDamage interface {
-    BeforeDamage(ctx DamageCtx) DamageCtx
+    Feature
+    BeforeDamage(ctx *DamageCtx) error
 }
 
 type AfterDamage interface {
-    AfterDamage(ctx DamageCtx)
-}
-
-type ModifyDamage interface {
-    ModifyDamage(ctx DamageCtx) DamageCtx
+    Feature
+    AfterDamage(ctx *DamageCtx) error
 }
 
 type ModifyIncomingDamage interface {
-    ModifyIncomingDamage(ctx DamageCtx) DamageCtx
+    Feature
+    ModifyIncomingDamage(ctx *DamageCtx) error
 }
 
 type ModifyAttackingDamage interface {
-    ModifyAttackingDamage(ctx DamageCtx) DamageCtx
+    Feature
+    ModifyAttackingDamage(ctx *DamageCtx) error
 }
 ```
 
@@ -137,11 +147,13 @@ type ModifyAttackingDamage interface {
 
 ```go
 type OnKill interface {
-    OnKill(ctx KillCtx) []events.Event
+    Feature
+    OnKill(ctx *KillCtx) error
 }
 
 type BeforeTarget interface {
-    BeforeTarget(ctx TargetCtx) TargetCtx
+    Feature
+    BeforeTarget(ctx *TargetCtx) error
 }
 ```
 
@@ -149,16 +161,28 @@ type BeforeTarget interface {
 
 ```go
 type Activatable interface {
-    ID() types.FeatureInstanceID
-    Name() string
-    Cost() types.ActionCost
-    CanActivate(ctx ActivationCtx) (bool, string)
-    Activate(ctx ActivationCtx) ActivationResult
+    Feature
+    ActivationSpec(a types.ActorIdentity) ActivationSpec
+    CanActivate(ctx *ActivationCtx) error
+    Activate(ctx *ActivationCtx) (ActivationResult, error)
     Use()
 }
 
 type Dispel interface {
-    Dispel(ctx DispelResult) []events.Event
+    Feature
+    Dispel() DispelResult
+}
+```
+
+Note: `CanActivate` returns `error` (not `(bool, string)`). `Activate` returns `(ActivationResult, error)`. `Dispel()` takes no arguments and returns `DispelResult` (not `[]events.Event`).
+
+### Reactions
+
+```go
+type Reaction interface {
+    Feature
+    ReactionSpec() ReactionSpec
+    React(ctx *ReactionCtx) (ReactionResult, error)
 }
 ```
 
@@ -170,8 +194,28 @@ type Dispel interface {
 
 ```go
 type ActionCtx struct {
-    ActorID types.ActorID
-    // read-only combat context
+    Actor types.ActorIdentity
+    Type  types.ActionType
+
+    ConsumeAction   bool
+    ConsumeBonus    bool
+    ConsumeReaction bool
+    MoveCost        int
+
+    TargetActor types.ActorID
+    TargetPos   types.Pos
+    Tags        types.Tags
+
+    ActivationKey types.FeatureInstanceID
+    SelectionKey  string
+
+    SpellKey     string
+    SpellLevel   int
+    SpellSource  types.SpellSourceKey
+    SpellTargets []types.ActorID
+
+    Cancel       bool
+    CancelReason string
 }
 ```
 
@@ -179,12 +223,26 @@ type ActionCtx struct {
 
 ```go
 type AttackCtx struct {
-    RNG         RNG
-    AttackerID  types.ActorID
-    DefenderID  types.ActorID
-    Advantage   bool
+    Attacker types.AttackerProgressor  // Attacker + Progressor; features may need ClassLevel
+    Defender types.Combatant           // Minimal interface: ID(), IsDead()
+    Tags     types.Tags
+    Rng      RNG
+    ActionID uint64
+
+    Cancel       bool
+    CancelReason string
+
+    HitBonus     int
+    ExtraAttacks int
+    Advantage    bool
     Disadvantage bool
-    // roll results filled in as pipeline progresses
+
+    RollTotal int
+    Hit       bool
+    RawRoll   int
+    Natural20 bool
+
+    Data map[string]any
 }
 ```
 
@@ -192,53 +250,194 @@ type AttackCtx struct {
 
 ```go
 type DamageCtx struct {
-    RNG        RNG
-    AttackerID types.ActorID
-    DefenderID types.ActorID
-    Amount     int
-    DamageType types.DamageType
-    // source attack for reaction context
-}
+    Attacker types.AttackerProgressor
+    Defender types.Combatant
+    Tags     types.Tags
+    Rng      RNG
 
-func NewDamageCtxFromAttack(attackCtx AttackCtx, amount int, dt types.DamageType) DamageCtx
+    BaseDamage int
+    Damage     int
+    DamageType types.DamageType
+
+    Cancel       bool
+    ConvertTo    types.DamageType
+    Advantage    bool
+    Disadvantage bool
+
+    ActualDamage int
+    Natural20    bool
+
+    Data map[string]any
+}
 ```
 
-### ActivationCtx and ActivationResult
+### TurnCtx
 
 ```go
-type ActivationCtx struct {
-    RNG     RNG
-    ActorID types.ActorID
-    // actor read-only snapshot for CanActivate checks
+type TurnActor interface {
+    ID() types.ActorID
+    BaseMove() types.DistanceFeet
 }
 
-type ActivationSpec struct { ... }
+type TurnCtx struct {
+    Actor              TurnActor
+    Turn               int
+    MovePoints         types.DistanceTiles  // BaseMove / 5; feet to tiles
+    ActionPoints       int
+    AttackActionPoints int
+    BonusActionPoints  int
+    CanAct             bool
+    CanReact           bool
+    CanMove            bool
+}
+```
 
-type ActivationResult struct {
-    ApplyEffects []types.EffectType  // effects the resolver will emit ApplyEffect events for
-    Log          string
-    Cost         types.ActionCost
+### RestCtx
+
+```go
+type RestCtx struct {
+    Actor    types.Progressor
+    LongRest bool
+}
+```
+
+### KillCtx
+
+```go
+type KillCtx struct {
+    Killer types.ActorIdentity
+    Victim types.ActorIdentity
+}
+```
+
+### TargetCtx
+
+```go
+type TargetCtx struct {
+    Source types.ActorIdentity
+    Target types.ActorIdentity
+
     Cancel       bool
     CancelReason string
 }
 ```
 
-The `ApplyEffects` field is how features trigger effects without directly mutating state. `Activate` is pure: it returns what should happen, and the resolver turns `ApplyEffects` entries into `ApplyEffect` domain events. The reducer then applies those events and spawns the corresponding behavior features.
+### ActivationSpec
 
-### TurnCtx, RestCtx, KillCtx, TargetCtx, DispelResult
+```go
+type ActivationSpec struct {
+    Key           types.FeatureInstanceID
+    Name          string
+    Cost          types.ActionCost
+    Target        targeting.TargetSpec
+    Description   string
+    Tags          types.Tags
+    PendingChoice bool
+}
+```
 
-Supporting context types for their respective hook interfaces. Each carries the minimum read-only state the hook needs.
+### ActivationCtx
 
-### Constructors (`constructors.go`)
+```go
+type ActivationCtx struct {
+    Actor  types.Progressor
+    Turn   *TurnCtx
+    Action *ActionCtx
+    RNG    RNG
+    Params map[string]any
+}
+```
 
-Helper functions: `NewActionCtx`, `NewAttackCtx`, `NewDamageCtx`, `NewDamageCtxFromAttack`, `NewTurnCtx`, `NewRestCtx`, `NewKillCtx`. These ensure all context fields are populated consistently before dispatch.
+### ActivationResult
+
+```go
+type ActivationResult struct {
+    ApplyEffects       []intent.IntentEffect
+    DirectDamage       []intent.IntentDamage
+    CapabilitiesIntent []intent.IntentCapabilities
+    FeatureGrantIntent []intent.IntentFeatureGrant
+    Log                []string
+    Cost               types.ActionCost
+    Cancel             bool
+    CancelReason       string
+}
+```
+
+`ApplyEffects` is `[]intent.IntentEffect` — not `[]types.EffectType`. The resolver turns these into `ApplyEffect` domain events; the reducer then applies those events and spawns the corresponding behavior features.
+
+### ReactionSpec
+
+```go
+type ReactionSpec struct {
+    Trigger           types.ReactionTrigger
+    FeatureInstanceID types.FeatureInstanceID
+    Name              string
+    Description       string
+    Tags              types.Tags
+}
+```
+
+### ReactionCtx
+
+```go
+type ReactionCtx struct {
+    Trigger          types.ReactionTrigger
+    ReactorActorID   types.ActorID
+    InitiatorActorID types.ActorID
+    InitiatorFromPos types.Pos
+}
+```
+
+### ReactionResult
+
+```go
+type ReactionResult struct {
+    ApplyEffects       []intent.IntentEffect
+    DirectDamage       []intent.IntentDamage
+    CapabilitiesIntent []intent.IntentCapabilities
+    FeatureGrantIntent []intent.IntentFeatureGrant
+    AttackIntent       []intent.IntentAttack
+
+    RequiresLOS bool
+    Range       types.DistanceFeet
+
+    Negate       bool
+    NegateReason string
+
+    Cancel       bool
+    CancelReason string
+}
+```
+
+### DispelResult
+
+```go
+type DispelResult struct {
+    InstanceID types.FeatureInstanceID
+    Reason     string
+}
+```
+
+---
+
+## Constructors (`constructors.go`)
+
+Helper functions that ensure all context fields are populated consistently before dispatch:
+
+- `NewActionCtx(a types.ActorIdentity, actionType types.ActionType) *ActionCtx`
+- `NewAttackCtx(attacker types.AttackerProgressor, defender types.Combatant, rng RNG) *AttackCtx`
+- `NewDamageCtx(attacker types.AttackerProgressor, defender types.Combatant, baseDamage int, rng RNG) *DamageCtx`
+- `NewDamageCtxFromAttack(attackCtx *AttackCtx, baseDamage int) *DamageCtx` — copies Advantage, Disadvantage, Natural20, Tags, and Data from the attack context.
+- `NewTurnCtx(a TurnActor, turn int) *TurnCtx` — converts `a.BaseMove()` feet to tiles via `types.ToTiles`.
+- `NewRestCtx(a types.Progressor, longRest bool) *RestCtx`
+- `NewKillCtx(killer, victim types.ActorIdentity) *KillCtx`
 
 ---
 
 ## Activatable Purity Requirement
 
-`Activate(ctx ActivationCtx) ActivationResult` must be pure. It may not mutate any state. Side effects (spending uses, applying effects) happen through:
-1. `Use()` — called by the reducer (`reduceActivateFeature`) after the event is applied.
+`Activate(ctx *ActivationCtx) (ActivationResult, error)` must be pure. It may not mutate any state. Side effects (spending uses, applying effects) happen through:
+1. `Use()` — called by the reducer (`reduceActivateFeature`) after the `ActivateFeature` event is applied.
 2. `ActivationResult.ApplyEffects` — the resolver emits `ApplyEffect` events; the reducer calls `addEffect` + `addFeature`.
 
 This keeps the pipeline deterministic and allows `CanActivate` to be called speculatively (e.g., for UI greying out) without consequences.
@@ -249,12 +448,10 @@ This keeps the pipeline deterministic and allows `CanActivate` to be called spec
 
 - `OnRest` and `OnKill` hooks are defined but not yet wired into any game loop.
 - `BeforeRoll`/`ModifyRoll`/`AfterRoll` caches exist in the feature manager but are not called from the attack pipeline.
-- No reaction hooks yet (`OnTargeted`, `AfterHit`, `AfterLeaveThreat`, etc.).
 
 ---
 
 ## Next Steps
 
 - Wire `BeforeRoll`/`ModifyRoll`/`AfterRoll` into `ResolveAttackIntent` in the resolve package.
-- Add reaction hook interfaces (`AfterTargeted`, `AfterDamage`) for Shield, Opportunity Attack, etc.
 - Wire `OnTurnEnd` dispatch in the game server turn loop (needed for Raging dispel).

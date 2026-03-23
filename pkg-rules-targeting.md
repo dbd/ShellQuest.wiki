@@ -12,73 +12,117 @@ The rules package computes derived values from actor state — AC, action capaci
 
 ### Interfaces (`rules.go`)
 
-The rules package defines three interfaces to avoid importing `*state.Actor` directly:
+The rules package defines minimal interfaces to avoid importing `*state.Actor` directly:
 
 ```go
 type Actor interface {
-    types.Combatant
-    HasEffect(t types.EffectType) bool
-    Features() feature.Manager
+    Stats() types.Stats
 }
 
 type TurnActor interface {
-    Actor
     TurnBudget() types.TurnBudget
 }
 
 type Mover interface {
     TurnActor
-    Movement() types.DistanceTiles
+    Movement() types.DistanceFeet
+}
+
+type Equipper interface {
+    EquippedArmor() items.Armor
+    EquippedWeapon() items.Weapon
+    Stats() types.Stats
+}
+
+type Stater interface {
+    Stats() types.Stats
+}
+
+type Factioner interface{}  // faction system not yet implemented
+
+type Reactor interface {
+    TurnBudget() types.TurnBudget
+    HasEffect(e types.EffectType) bool
 }
 ```
 
-These interfaces are implemented by `*state.Actor` and by `testutil.Actor` — allowing tests to construct minimal stubs without the full state package.
+These interfaces are implemented by `*state.Actor` and by `testutil.Actor`.
+
+### ReactionCtx
+
+```go
+type ReactionCtx struct {
+    Trigger          types.ReactionTrigger
+    InitiatorPos     types.Pos
+    InitiatorFromPos types.Pos
+    ReactorPos       types.Pos
+    Range            types.DistanceFeet
+    RequiresLOS      bool
+    Sink             trace.Sink
+}
+```
+
+Passed to `CanReact` to describe the triggering event's spatial context.
 
 ### AC Query
 
 ```go
-func AC(actor Actor) int
+func AC(actor Equipper) int
 ```
 
-Computes the actor's armor class. The current implementation is a stub — it consults the equipped armor (if any) via the Actor's equipment and applies DEX modifier up to the armor's max DEX bonus. Feature-based AC modifications (Unarmored Defense, Shield of Faith, etc.) are not yet wired.
+Computes armor class from equipped armor base AC plus DEX modifier. Feature-based AC modifications (Unarmored Defense, Shield of Faith) are not yet wired.
 
 ### Action Capacity
 
 ```go
 func MaxActions(actor TurnActor) int
 func MaxAttacks(actor TurnActor) int
-func MaxMovement(actor Mover) types.DistanceTiles
+func MaxMovement(actor Mover) types.DistanceFeet
 ```
 
-These return the maximum number of actions/attacks/movement for the current turn. Currently stubs that return baseline values (1 action, 1 attack, base speed from stats). They are designed to iterate the actor's feature manager for modifiers like Extra Attack and Haste, but that iteration is not yet implemented.
+Currently stubs returning baseline values (1 action, 1 attack, actor's base movement speed). They are designed to consult feature hooks for modifiers like Extra Attack, but that is not yet implemented.
 
-### Can* Predicates
+### Has* Predicates
 
 ```go
-func CanAct(actor TurnActor) bool
-func CanAttack(actor TurnActor) bool
-func CanBonusAct(actor TurnActor) bool
-func CanReact(actor TurnActor) bool
-func CanUseMovement(actor Mover) bool
+func HasAction(actor TurnActor) bool
+func HasAttack(actor TurnActor) bool
+func HasBonusAct(actor TurnActor) bool
+func HasReaction(actor TurnActor) bool
+func HasMovement(actor Mover) bool
 ```
 
-Each predicate checks two things:
-1. **Usage** — has the resource been spent? (`actor.TurnBudget().ActionsUsed < MaxActions(actor)`)
-2. **Capacity** — does any condition prevent the action? (`!actor.HasEffect(Incapacitated)`, etc.)
+Each checks whether the resource has been spent vs. capacity. For example:
+- `HasAction`: `MaxActions(actor) >= actor.TurnBudget().ActionsUsed + 1`
+- `HasAttack`: `MaxAttacks(actor) >= actor.TurnBudget().AttacksUsed + 1`
+- `HasBonusAct`: `!actor.TurnBudget().BonusActionUsed`
+- `HasReaction`: `!actor.TurnBudget().ReactionUsed`
 
-These are used by:
-- **Controllers** — UI/AI gates to prevent issuing illegal intents.
-- **Resolvers** — defense-in-depth validation (the resolver rejects intents even if the controller fails to gate them).
+Used by **controllers** (gates before issuing intents) and **resolvers** (defense-in-depth validation).
 
-The split between usage tracking (on `TurnBudget`) and capacity (derived by `rules.Max*`) keeps the TurnBudget struct simple — it only counts what was spent, not what is allowed.
+### CanReact
+
+```go
+func CanReact(attacker, reactor Reactor, ctx ReactionCtx) bool
+```
+
+Checks whether `reactor` can react to an event initiated by `attacker`, given the spatial context in `ctx`. Currently only `TriggerAfterMove` is handled — it checks that the initiator was previously adjacent to the reactor and has moved away, and that the reactor is not Disengaged and has their reaction available.
 
 ### IsHostile
 
 ```go
-func IsHostile(a, b types.ActorIdentity) bool
+func IsHostile(source, target Factioner) bool
 ```
 
-Used by `game.allEnemies()` and mode transition checks to determine faction relationships.
+Stub — always returns `true`. Used by `game.allEnemies()`. Faction system not yet implemented.
+
+### Modifier
+
+```go
+func Modifier(actor Stater, stat types.Stat) int
+```
+
+Convenience wrapper around `actor.Stats().Modifier(stat)`.
 
 ---
 
@@ -102,8 +146,8 @@ A single attack does NOT track "how many attacks are left" on the `TurnBudget`. 
 - **Resistances** — no `rules.HasResistance(actor, damageType)` function; Raging resistance is hard-coded in the Raging feature's `ModifyIncomingDamage` hook rather than going through a resistance query.
 - **Advantage tracking** — no `rules.HasAdvantage(attacker, defender)` that aggregates conditions; resolvers check `IntentAttack.Advantage` field directly.
 - **Proficiency** — no proficiency bonus calculation; needed for attack bonus and save DC.
-- **Condition effects on capacity** — `CanAct` checks for `Incapacitated` but other conditions (Paralyzed, Stunned, Petrified) may not be fully covered.
-- **`rules.Can*` wired into AI** — the AI controller is supposed to gate intents through these predicates but does not currently do so reliably.
+- **Faction system** — `Factioner` is an empty interface; `IsHostile` always returns true.
+- **Condition effects on capacity** — Has* predicates do not check conditions like Incapacitated, Paralyzed, Stunned.
 
 ---
 
@@ -112,24 +156,42 @@ A single attack does NOT track "how many attacks are left" on the `TurnBudget`. 
 ### Filter (`filter.go`)
 
 ```go
+type Filter int
+
+const (
+    FilterHostile  Filter = 1 << iota  // target enemies
+    FilterFriendly                     // target allies
+    FilterNeutral
+    FilterSelf
+    FilterDead
+)
+
+// Common combinations
+const (
+    FilterEnemies = FilterHostile
+    FilterAllies  = FilterFriendly | FilterSelf
+    FilterAny     = FilterHostile | FilterFriendly | FilterNeutral | FilterSelf
+)
+
+func (f Filter) Allows(relation Relation) bool
+func (f Filter) AllowsDead() bool
+```
+
+`Filter` is a bitmask. `Allows(relation)` returns whether the filter permits targeting an actor with that relationship to the caster.
+
+### Relation
+
+```go
 type Relation int
 
 const (
-    RelationSelf  Relation = 1 << iota
-    RelationAlly
-    RelationEnemy
-    RelationAny
+    RelationUnknown  Relation = iota
+    RelationSelf
+    RelationFriendly
+    RelationHostile
+    RelationNeutral
 )
-
-type Filter struct {
-    Relation Relation
-    // additional filter bits: alive, has_effect, in_range, etc.
-}
-
-func (f Filter) Allows(actor types.ActorIdentity, target types.ActorIdentity, allegiance func(a, b types.ActorIdentity) Relation) bool
 ```
-
-`Filter` is a bitmask describing which targets are valid for an ability. `Allows` is the predicate used when building target lists.
 
 ### TargetMode and TargetSpec (`targeting.go`)
 
@@ -137,22 +199,22 @@ func (f Filter) Allows(actor types.ActorIdentity, target types.ActorIdentity, al
 type TargetMode int
 
 const (
-    TargetModeSingle TargetMode = iota
-    TargetModeMulti
-    TargetModeArea
-    TargetModeSelf
+    TargetNone  TargetMode = iota
+    TargetSelf
+    TargetActor
+    TargetTile
+    TargetArea
 )
 
 type TargetSpec struct {
-    Mode    TargetMode
-    Filter  Filter
-    Range   types.DistanceTiles
-    Count   int  // for multi-target
-    Radius  types.DistanceTiles  // for area
+    Mode        TargetMode
+    Range       int
+    RequiresLOS bool
+    Filter      Filter
 }
 ```
 
-`TargetSpec` fully describes who can be targeted and how. It is intended to be attached to `ActivationSpec` for abilities and to spell specs.
+`TargetSpec` describes valid targeting for an ability. It is intended to be attached to `ActivationSpec` and spell specs.
 
 ---
 
@@ -168,7 +230,7 @@ type TargetSpec struct {
 ## Next Steps
 
 - Implement `rules.AttackBonus(actor)` using STR/DEX modifier and proficiency bonus by level.
-- Wire `rules.CanAttack` and `rules.CanBonusAct` gates into the AI controller.
 - Wire `TargetSpec` into `ResolveAttackIntent` and `ResolveActivateIntent` for range and relation validation.
 - Wire `TargetSpec` into the UI for targeting cursor mode.
 - Add `rules.HasResistance(actor, damageType)` as a proper resistance query (rather than hard-coding in features).
+- Implement the faction system so `IsHostile` uses actual allegiance data.

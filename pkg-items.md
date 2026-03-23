@@ -15,29 +15,35 @@ Items are **variable content** — unlike spells, features, or species, two item
 ```go
 type Weapon interface {
     types.Item
-    DamageDice() []types.Die
-    DamageType() types.DamageType
-    WeaponCategory() types.WeaponCategory
-    NormalRange() types.DistanceTiles
-    LongRange() types.DistanceTiles
-    Properties() types.Tags
+    Category() types.WeaponCategory
+    Range() (types.DistanceFeet, types.DistanceFeet)  // (normal, long)
+    ToHit() int
+    BaseDamage() int
+    RollDamage() dice.Dice
+    Tags() types.Tags
 }
 
 type Armor interface {
     types.Item
-    ArmorCategory() types.ArmorCategory
-    BaseAC() int
-    MaxDEXBonus() int  // -1 means unlimited
+    Category() types.ArmorCategory
+    AC() int
+    Strength() int   // minimum strength requirement
+    Stealth() bool   // true = disadvantage on Stealth checks
+    Tags() types.Tags
 }
 
 type Tool interface {
     types.Item
-    // tooling-specific methods planned
+    Ability() types.Stat
+    DC() int
+    Crafts() []types.Item
 }
 
 type Equipable interface {
     types.Item
-    Slot() EquipmentSlot
+    GrantedFeature() *types.FeatureInstanceID  // nil if none
+    SetGrantedFeature(id types.FeatureInstanceID)
+    ClearGrantedFeature()
 }
 ```
 

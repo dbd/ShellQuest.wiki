@@ -126,77 +126,77 @@ internal/
 
   domain/
     types/
-      ids.go
-      keys.go
-      geom.go
-      tags.go
-      combat.go
-      targeting.go
-      time.go
+      id.go           // ActorID, FeatureInstanceID, ItemInstanceID, EffectInstanceID, and other ID types; NextID()
+      interfaces.go   // Combatant, AttackerProgressor, Progressor, ActorIdentity and other cross-cutting interfaces
+      stats.go        // Stats, Stat constants (Strength, Dexterity…), Modifier()
+      action.go       // ActionCost, TurnBudget, CostAction/CostAttack/CostBonusAction/CostReaction/CostMovement
+      tags.go         // Tags bitset
+      items.go        // ItemInstanceID, Inventory, ActorEquipment, ItemType constants
+      effect.go       // Effect struct, EffectType constants, EffectInstanceID
+      feature_key.go  // FeatureKey constants
+      class_key.go    // ClassKey constants
+      spell_key.go    // SpellKey type and constants
+      spells.go       // SpellSourceKey, SpellSlotState
+      reaction.go     // ReactionTrigger constants
+      pos.go          // Pos (row/col), IsAdjacent8()
+      distance.go     // DistanceFeet, DistanceTiles, conversion helpers
+      duration.go     // Tick type, duration helpers
+      faction.go      // Allegiance, Faction types
+      utils.go        // misc small helpers
 
     dice/
       die.go      // Die type + local RNG interface (never imports rand)
 
     state/
-      state.go              // State struct, Actor() getter
+      state.go              // State struct (Actors, Features, World, Sink), Actor() getter
       factory.go            // Factory struct
       actor.go              // Actor struct; read methods exported, mutation methods unexported
       actor_factory.go      // ActorConfig, Factory.NewActor()
       state_factory.go      // Factory.NewState(); extended for save/load
+      class.go              // ClassProgress struct
+      events.go             // typed trace events emitted by state (TurnStartedEvent)
       reduce.go             // Reduce(s, e) dispatch; only package that calls Actor mutation methods
       reduce_combat.go
       reduce_effect.go
       reduce_feature.go
+      reduce_item.go
+      reduce_move.go
       reduce_turn.go
 
     events/
-      event.go
+      events.go
       turn.go
       combat.go
       effects.go
       feature.go
+      items.go
+      move.go
 
     intent/
-      intent.go
-      attack.go
-      cast_spell.go
-      use_item.go
-      move.go
-      interact.go
-      end_turn.go
-      reaction.go
-      templates.go
+      intents.go    // all intent types in one file (Intent interface, IntentAttack, IntentActivate, IntentMove, IntentReact, IntentEndTurn, IntentEquip, IntentEffect, IntentDamage, IntentCapabilities, IntentFeatureGrant)
 
     specs/
-      spell/
-        spell_spec.go
-        scaling.go
-        components.go
-      item/
-        item_spec.go
-        equipment.go
-        consumable.go
-      feature/
-        feature_spec.go
-      effect/
-        effect_spec.go
-      species/
-        species_spec.go
       class/
-        class_spec.go
-        progression.go
+        spec.go       // ClassSpec interface
+        barbarian.go  // BarbariamSpec — SRD Barbarian class spec
+      // planned: spell/, item/, feature/, effect/, species/ subdirectories
 
     registry/
-      registry.go
-      spell_registry.go
-      item_registry.go
-      feature_registry.go
-      effect_registry.go
-      species_registry.go
-      class_registry.go
+      registry.go         // Registry struct; holds sub-registries; currently wraps ClassRegistry
+      class_registry.go   // ClassRegistry — maps ClassKey → ClassSpec
+      // planned: spell_registry.go, item_registry.go, feature_registry.go, effect_registry.go, species_registry.go
+
+    items/
+      interfaces.go   // Weapon, Armor, Equipable, Consumable item interfaces
+      item.go         // BaseItem, NewItem(), ItemTemplate
+      weapon.go       // BaseWeapon
+      armor.go        // BaseArmor
+      registry.go     // ItemRegistry — maps ItemKey → ItemTemplate factory
+      weapon/
+        dagger.go     // Dagger item definition
 
     rules/
-      rules.go    // AC(); MaxActions/MaxAttacks/MaxMovement(); Can* query functions (CanAct, CanAttack, CanBonusAct, CanReact, CanUseMovement); Actor/TurnActor/Mover interfaces
+      rules.go    // AC(); MaxActions/MaxAttacks/MaxMovement(); Has* capacity functions (HasAction, HasAttack, HasBonusAct, HasReaction, HasMovement); CanReact(attacker, reactor, ReactionCtx); IsHostile(); Modifier(); Actor/TurnActor/Mover/Equipper/Stater/Factioner/Reactor interfaces
       // planned: attack bonus, save DC, resistances, advantage, proficiency
 
     targeting/
@@ -210,9 +210,11 @@ internal/
       constructors.go
 
     feature/
-      feature.go        // Feature interface
-      manager.go        // Manager: All []Feature + pre-indexed hook caches (Rebuild on Add/Remove)
+      feature.go        // Feature interface (Type, ID, Name, Priority)
+      manager.go        // Manager interface + concrete manager; all hook slices pre-indexed via Rebuild()
       registry.go       // Registry: Factory map; NewWithParams()
+      weapon.go         // weapon-related feature helpers
+      armor.go          // armor-related feature helpers
       class/
         rage.go         // Rage — Activatable; returns ApplyEffect{EffectRaging}
         register.go     // RegisterAll(r *Registry)
@@ -221,47 +223,50 @@ internal/
         register.go     // RegisterAll(r *Registry)
 
     effect/
-      manager.go        // Manager: Add, Remove, Tick, Has, Get
+      manager.go        // Manager interface + concrete manager; Add, Remove, Tick, Has, Get, Extend, etc.
       feature.go        // FeatureTypeKeyForEffect — authoritative effect→feature key mapping
 
-    resolve/
-      resolve.go        // RNG interface, Combatant interface (types.Combatant + Features + Effects), Ctx
-      attack.go         // ResolveAttackIntent — full pipeline; emits Attack + TurnBudgetSpent(action) + TurnBudgetSpent(attack) + DealDamage?
-      activate.go       // ResolveActivateIntent — CanActivate → Activate (pure) → TurnBudgetSpent? + ActivateFeature + ApplyEffect per effect
-      // planned: resolve_spell.go, resolve_item.go, resolve_move.go, resolve_reaction.go
+    world/
+      world.go      // World struct (Width, Height, Tiles, ActorPos); PosOf(); AddActor()
+      place.go      // Place struct, tile types
+      distance.go   // distance calculations between positions
+      los.go        // line-of-sight queries
+      query.go      // spatial query helpers (adjacency, range checks)
+      print.go      // debug ASCII rendering of the world
 
-    progression/
-      chargen.go
-      levelup.go
-      grants.go
+    roll/
+      roll.go       // Context, ExecuteD20(), RollResult; TypeAttack; SortedInitiative()
+
+    resolve/
+      resolve.go        // RNG interface; Combatant/Activator/Hoarder/Reactor resolver interfaces; Ctx (RNG, Sink, lookup funcs per interface)
+      attack.go         // ResolveAttackIntent — full hook pipeline; emits Attack + TurnBudgetSpent(action) + TurnBudgetSpent(attack) + DealDamage?
+      activate.go       // ResolveActivateIntent — CanActivate → Activate (pure) → TurnBudgetSpent? + ActivateFeature + ApplyEffect per effect
+      item.go           // ResolveEquipIntent — validates item equipability; emits UnequipItem? + EquipItem
+      move.go           // ResolveMoveIntent — validates adjacency; emits TurnBudgetSpent(movement) + Move
+      reaction.go       // ResolveReactIntent — dispatches ReactionHooks; emits Negate or AttackIntent events
+      turn.go           // ResolveEndTurnIntent — emits TurnEnded + TickEffects
+      events.go         // ReactedEvent — typed trace event for reaction logging
+
+    // planned: progression/ (chargen.go, levelup.go, grants.go)
 
   game/
-    game.go           // Game struct, Config, NewGame, resolveCtx
-    apply.go          // Apply([]Event), TickEffects(actorID)
+    game.go           // Game struct, Config, NewGame, resolveCtx, lookup helpers (CombatantLookup, ActivatorLookup, HoarderLookup, ReactorLookup)
+    apply.go          // Apply([]Event) — iterates events through state.Reduce
     route.go          // Route(intent) — dispatches to resolvers
-    combat.go         // CombatState, StartCombat, RunTurn, AdvanceTurn, EndCombat
-    exploration.go    // ExplorationState stub (non-combat mode)
-    snapshot.go       // Snapshot, ActorSnapshot, CombatSnapshot
+    combat.go         // CombatState, StartCombat, EndCombat
+    exploration.go    // ExplorationState, StartExploration, EndExploration
+    turn.go           // CurrentActor(), AdvanceTurn() — emits TurnStarted, advances index/round
+    server.go         // Server, Run loop, processEvents (reaction dispatch), collectReactions, runCombatTurn, runExplorationTurn
+    command.go        // Command/ServerEvent interfaces; CommandIntent, CommandJoin, EventSnapshot, EventReaction, ReactionOption
+    events.go         // RouteError — typed trace event for routing errors
+    snapshot.go       // Snapshot, ActorSnapshot, CombatSnapshot, ExplorationSnapshot, WorldSnapshot
 
   controller/
-    controller.go     // Controller interface, TurnCtx
+    controller.go     // Controller interface (ID() ActorID; NextIntent(ControllerCtx, TurnCtx) (intent.Intent, error)); ControllerCtx (Sink trace.Sink); TurnCtx (ActorID, *state.State, *registry.Registry)
     ai.go             // AIController — iterates available actions, picks intent
-    player.go         // PlayerController — blocks on input from game server via Send()
+    player.go         // PlayerController — stub; game server sends intents via command channel
 
-  adapters/
-    ui/
-      view/
-        snapshot.go
-        actor_view.go
-        tile_view.go
-        log_view.go
-    save/
-      encode.go
-      decode.go
-    net/
-      protocol.go
-      encode.go
-      decode.go
+  // planned: adapters/ (ui/view/, save/, net/)
 ```
 
 ---
@@ -285,13 +290,13 @@ internal/
 - `hooks` → `types`, `targeting`, `intent`
 - `feature` → `types`, `events`, `hooks`, `registry`
 - `effect` → `types`, `events`, `registry`
-- `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`
-- `progression` → `types`, `state`, `events`, `registry`
-- `controller` → `types`, `state`, `registry` (read-only TurnCtx; no game import — avoids cycle)
-- `game` → domain/*, `trace`, `rand`, `controller`; injects `rand.RNG` and `trace.Sink` into `resolve`
-- `adapters` → `game`, `controller`, domain
+- `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`
+- `progression` → `types`, `state`, `events`, `registry` (planned)
+- `controller` → `types`, `state`, `registry`, `intent`, `trace` (read-only TurnCtx; no game import — avoids cycle)
+- `game` → domain/*, `trace`, `rand`, `controller`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
+- `adapters` → `game`, `controller`, domain (planned)
 - **Domain must never import adapters**
-- **Only `controller` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
+- **Only `game` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
 
 Cycles are a design failure.
 
@@ -305,17 +310,23 @@ Cycles are a design failure.
 
 `state.Actor` lives here.
 
-It contains:
+`State` fields:
 
-- Identity (`ActorID`, name, faction)
-- Progression keys (`SpeciesKey`, `ClassLevels`)
-- Resources (HP, slots, movement, action economy)
+- `Actors map[ActorID]*Actor` — authoritative actor map
+- `Features feature.Registry` — feature factory registry; consulted by reducers when effects spawn features
+- `World *world.World` — spatial state (actor positions, tile map)
+- `Sink trace.Sink` — observability sink injected by `game`
+
+Each `Actor` contains:
+
+- Identity (`ActorID`, name, allegiance)
+- Progression (`ClassLevels`)
+- Resources (HP, spell slots, movement speed, action economy `TurnBudget`)
 - Inventory/equipment references
-- `FeatureSet` — all active feature instances with pre-indexed hook caches
-- `EffectManager` — all active effect instances with lifecycle caches
-- Known/prepared spell keys
+- `features feature.Manager` — active feature instances with pre-indexed hook caches
+- `effects effect.Manager` — active effect instances with lifecycle caches
 
-It does NOT contain behavior.
+`State` does NOT contain behavior.
 
 ### feature.Manager
 
@@ -323,12 +334,23 @@ It does NOT contain behavior.
 
 ```
 Manager interface {
-    Add(f Feature); Remove(id) bool; Has(id) bool; Get(id) (Feature, bool)
+    Add(f Feature); Remove(id) bool; Has(id) bool; Get(id) (Feature, bool); Rebuild()
     All() []Feature
-    BeforeAttackHooks() []hooks.BeforeAttack
-    OnHitHooks() []hooks.OnHit
+    // action
+    BeforeActionHooks() []hooks.BeforeAction; AfterActionHooks() []hooks.AfterAction
+    // attack
+    BeforeAttackHooks() []hooks.BeforeAttack; OnHitHooks() []hooks.OnHit
+    BeforeDamageHooks() []hooks.BeforeDamage; AfterDamageHooks() []hooks.AfterDamage
     ModifyAttackingDamageHooks() []hooks.ModifyAttackingDamage
-    // ... one getter per hook type
+    ModifyIncomingDamageHooks() []hooks.ModifyIncomingDamage
+    // turn
+    OnTurnStartHooks() []hooks.OnTurnStart; OnTurnEndHooks() []hooks.OnTurnEnd
+    ModifyTurnBudgetHooks() []hooks.ModifyTurnBudget
+    // targeting / activation / reaction
+    BeforeTargetHooks() []hooks.BeforeTarget
+    ActivatablesHooks() []hooks.Activatable; ReactionHooks() []hooks.Reaction
+    // roll
+    BeforeRollHooks() []hooks.BeforeRoll; ModifyRollHooks() []hooks.ModifyRoll; AfterRollHooks() []hooks.AfterRoll
 }
 ```
 
@@ -340,25 +362,31 @@ The concrete `manager` struct pre-indexes features by hook interface on every `A
 
 ```
 Manager interface {
-    Add(e *types.Effect); Has(t EffectType) bool
-    All() []*types.Effect; Tick() []types.Effect
+    Add(e *types.Effect)
+    Remove(effectType EffectType) int
+    RemoveByIndex(index int)
+    RemoveByFeatureSource(source FeatureInstanceID) int
+    RemoveByActorSource(source ActorID) int
     RemoveConcentration() int
+    Has(effectType EffectType) bool
+    Get(effectType EffectType) *types.Effect
+    GetAll(effectType EffectType) []*types.Effect
+    All() []*types.Effect
+    Count() int
+    Tick() []types.Effect      // decrements durations; returns copies of expired effects
+    IsConcentrating() bool
+    Extend(effectType EffectType, additionalDuration int) int
 }
 ```
 
-### FeatureInstance
+### Feature Instance Data
 
-Each `feature.Feature` carries simple-type instance data:
+Each concrete feature struct carries only simple-type instance data relevant to its behavior. All features expose the `feature.Feature` interface (`ID()`, `Type()`, `Name()`, `Priority()`). Additional per-feature fields (e.g. `uses int`, `classKey ClassKey`) live on the concrete struct.
 
-- `ID FeatureInstanceID` — unique runtime identity
-- `Key FeatureKey` — stable content reference
-- `SrcActorID ActorID` — who granted/cast this feature (if applicable)
-- `EffectSrcID EffectInstanceID` — the effect that spawned this feature (if applicable)
-- `UsagesRemaining int`
-- `UsedThisTurn bool`
-- etc.
-
-No complex objects or behavior in instance data.
+Invariants:
+- No complex objects or behavior-carrying types in instance fields
+- Use counts and other mutable state are mutated via methods called by the reducer (e.g. `f.Use()` on `ActivateFeature` event), never directly by resolvers
+- Cross-package references are by ID only — never by holding pointers to other features or effects
 
 ---
 
@@ -438,7 +466,7 @@ Action economy has two concerns kept deliberately separate:
 - **Usage** — tracked on `Actor.actionEconomy types.TurnBudget` (event-reduced; reset by `TurnStarted`, incremented by `TurnBudgetSpent`). Only `ActionsUsed`, `AttacksUsed`, `BonusActionUsed`, `ReactionUsed`, `MovementUsed` — no capacity fields.
 - **Capacity** — derived at query time by `rules.MaxActions`, `rules.MaxAttacks`, `rules.MaxMovement`. Features and effects will modify these when Extra Attack, Haste, etc. are implemented.
 
-`rules.Can*` functions (`CanAct`, `CanAttack`, `CanBonusAct`, `CanReact`, `CanUseMovement`) combine derived capacity with stored usage. The controller calls these to gate what options are presented to the player — the resolver validates again as defense-in-depth.
+`rules.Has*` functions (`HasAction`, `HasAttack`, `HasBonusAct`, `HasReaction`, `HasMovement`) combine derived capacity with stored usage. The controller calls these to gate what options are presented to the player — the resolver validates again as defense-in-depth. `rules.CanReact` is a separate function that additionally checks trigger geometry (e.g. `TriggerAfterMove` requires the initiator to be moving away from the reactor).
 
 ---
 
@@ -526,8 +554,9 @@ spell.CharmPerson resolves
   → reduceApplyEffect: adds effect + spawns FeatureCharmed on target
 ```
 
-When `EffectCharmed` expires:
-- controller emits `RemoveFeature` for features whose source effect matches
+When `EffectCharmed` expires (via `TickEffects` event):
+- `reduceTickEffects` calls `actor.tickEffects()` which returns expired effect copies
+- For each expired effect that has a `FeatureInstanceID`, the reducer calls `a.removeFeature(id)` directly
 - No orphaned features, no dangling references
 
 ### Effect → Feature Mapping
@@ -555,7 +584,7 @@ Authoritative ordering:
 11. Process each reaction through a full pipeline pass (steps 1–8)
 12. Reduce (outside resolver)
 
-Pipeline ordering must exist only in `resolve/pipeline.go`.
+The reaction dispatch loop (steps 9–11) lives in `game/server.go` (`processEvents` + `collectReactions`), not in the resolver — resolvers are stateless and only handle steps 1–8 for a single intent.
 
 ---
 
@@ -563,11 +592,11 @@ Pipeline ordering must exist only in `resolve/pipeline.go`.
 
 Reactions are **event-driven response windows**, not pipeline interrupts.
 
-- The pipeline broadcasts reaction-opportunity events after step 8
-- Features register reaction handlers for these events
-- The controller collects reaction intents from eligible actors and processes them
-- Each reaction runs a full pipeline pass (bounded: one reaction per actor per trigger)
-- Reaction intents pass full validation/resolve — they are not special-cased
+- After each domain event is reduced, `Server.processEvents` calls `reactionCtxFor(ev)` to check whether the event opens a reaction window (`Attack` → `TriggerAfterAttack`; `DealDamage` → `TriggerAfterDamage`; `Move` → `TriggerAfterMove`)
+- `Server.collectReactions` then iterates all actors, checks `ReactionHooks()` and `rules.CanReact`, and collects eligible reactions
+- For player actors the server sends an `EventReaction` over the event channel and waits for a `CommandIntent` reply; for AI actors it constructs `IntentReact` directly
+- Each collected reaction is routed through `game.Route(IntentReact)` → `ResolveReactIntent`, which dispatches `ReactionHooks`, then emits `Negate` or attack events
+- Returned reaction events are prepended to the processing stack so they are applied before the next pending event
 
 ---
 
@@ -629,12 +658,14 @@ State is persisted as a **snapshot**.
 - All state fields are simple types or structs of simple types
 - Keys (`FeatureKey`, `EffectKey`, etc.) are stored — never full spec objects
 - On load, factories reconstruct `[]feature.Feature` and `[]effect.Effect` from keys + instance data
-- Cached hook/lifecycle slices are rebuilt by calling `FeatureSet.Add` / `EffectManager.Add` for each loaded instance — never deserialized directly
+- Cached hook/lifecycle slices are rebuilt by calling `feature.Manager.Add` / `effect.Manager.Add` for each loaded instance — never deserialized directly
 - Ephemeral per-turn data (`UsedThisTurn bool`) is reset at turn boundaries via events, not at load time
 
 ---
 
 # Progression
+
+_(planned — `internal/domain/progression/` does not yet exist)_
 
 Level-up and character creation should emit events:
 
@@ -653,14 +684,20 @@ Reducers apply them.
 `game.Game` owns:
 
 - Authoritative `*state.State`
-- Turn order and initiative (`CombatState`)
-- Calling resolvers via `Route(intent)`
-- Injecting `rand.RNG` into the resolver (`Ctx`)
-- Constructing and injecting `trace.Sink` (e.g. `MultiSink(FileSink, RingBufferSink)`)
+- Turn order and initiative (`CombatState`, `ExplorationState`)
+- Dispatching intents to resolvers via `Route(intent)`
+- Injecting `rand.RNG` into `resolve.Ctx`
+- Constructing and injecting `trace.Sink` (always a `MultiSink` wrapping the caller-supplied sink and an internal `CaptureSink` for the UI bridge)
 - Applying reducers via `Apply([]events.Event)`
-- Triggering effect tick windows (`TickEffects`)
 - Building snapshots for UI and save adapters
-- Holding a `Controller` per actor; calling `NextIntent` each turn
+- Holding a `Controller` per actor
+
+`game.Server` drives the game loop:
+
+- `Run()` alternates `runCombatTurn` / `runExplorationTurn` based on mode
+- `processEvents` applies each event, then calls `collectReactions` to handle any reaction windows opened by that event
+- Player reactions arrive via a `CommandIntent` channel; AI reactions are constructed directly
+- Snapshots and `EventSnapshot` / `EventReaction` server events are pushed to the UI after each turn step
 
 Domain remains pure.
 
@@ -670,14 +707,19 @@ Domain remains pure.
 
 ```go
 type Controller interface {
-    NextIntent(ctx context.Context, turn TurnCtx) (any, error)
+    ID() types.ActorID
+    NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
+}
+
+type ControllerCtx struct {
+    Sink trace.Sink
 }
 ```
 
 Two implementations:
 
 - **`AIController`** — iterates available actions from `TurnCtx`, scores them, returns the chosen intent immediately
-- **`PlayerController`** — blocks on an input channel; the game server calls `Send(intent)` when a player input event arrives
+- **`PlayerController`** — stub; the game `Server` drives player turns by reading intents from a `CommandIntent` channel rather than calling `NextIntent`
 
 `TurnCtx` is a read-only view (`ActorID`, `*state.State`, `*registry.Registry`). Controllers never mutate state; they only produce intents.
 
@@ -687,13 +729,17 @@ Two implementations:
 
 # Snapshot / View Layer
 
-UI view structs live in:
+_(planned — `adapters/ui/view` does not yet exist)_
+
+UI view structs will live in:
 
 ```
 adapters/ui/view
 ```
 
-They derive from:
+In the meantime, `game.Snapshot` and its sub-structs (`ActorSnapshot`, `CombatSnapshot`, `ExplorationSnapshot`, `WorldSnapshot`) serve as the data contract between the game loop and the UI. These live in `internal/game/snapshot.go`.
+
+View structs derive from:
 
 - state
 - registry
@@ -846,7 +892,7 @@ Predefined scope constants: `ScopeCombat`, `ScopeSpell`, `ScopeAction`, `ScopeMo
 - Hooks looking up actor state directly (hooks receive pre-computed values)
 - Effects implementing hook interfaces
 - `FeatureInstance` holding complex objects or behavior
-- Domain packages importing `internal/rand` directly (only `controller` injects `rand.RNG`)
+- Domain packages importing `internal/rand` directly (only `game` injects `rand.RNG`)
 - Direct `math/rand` usage anywhere outside `internal/rand`
 - Domain packages constructing concrete sinks (`FileSink`, `RingBufferSink`, etc.) — only `controller` builds sinks
 - Using `fmt.Println` or `log.*` instead of `sink.Emit()`
@@ -880,14 +926,15 @@ If something does not fit this model, fix the model.
 - **Reducer** — state transition
 - **Feature** — behavior provider; implements hook interfaces
 - **Effect** — lifecycle state; spawns features when applied
-- **FeatureSet** — actor's active features with pre-indexed hook caches
+- **feature.Manager** — actor's active features with pre-indexed hook caches (formerly called FeatureSet in design notes)
 - **EffectManager** — actor's active effects with lifecycle caches
 - **Hook** — interface implemented by features for pipeline dispatch
 - **Game** — `internal/game.Game`; owns global state, turn order, and orchestrates the game loop
 - **Controller** — `internal/controller.Controller`; per-actor decision-maker; AI or player
-- **TurnCtx** — read-only view of state passed to a Controller each turn
-- **RNG** — randomness interface; only `internal/rand` implements it; injected by `game`
-- **Sink** — `trace.Sink`; receives emitted events; injected by `game`; domain never constructs one
+- **TurnCtx** — read-only view of state passed to a Controller each turn (`ActorID`, `*state.State`, `*registry.Registry`)
+- **ControllerCtx** — per-call context passed alongside TurnCtx; carries `trace.Sink`
+- **RNG** — randomness interface; only `internal/rand` implements it; injected by `game` into `resolve.Ctx`
+- **Sink** — `trace.Sink`; receives emitted trace events; injected by `game`; domain never constructs one
 - **Span** — grouped trace events sharing a SpanID; created via `sink.BeginSpan()`
 - **SendToBridge** — `trace.Event` method; `true` means the event reaches the UI ring buffer
 

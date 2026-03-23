@@ -10,20 +10,29 @@ These packages form the shared vocabulary for the entire domain. Both are stdlib
 
 ## internal/domain/types
 
-### IDs (`ids.go`)
+### IDs (`id.go`)
 
-Atomic counter generators for every entity kind. Each `New*()` function increments a package-level counter and returns a typed integer ID.
+Atomic counter generators for every entity kind. Each `New*()` function increments a package-level counter and returns a typed integer ID. All IDs are `uint64`. Invalid constants use zero as the sentinel.
 
 ```go
-type ActorID          int64
-type AreaID           int64
-type FeatureInstanceID int64
-type ClassInstanceID  int64
-type SpellID          int64
-type ItemInstanceID   int64
-```
+type ActorID           uint64
+type AreaID            uint64
+type FeatureInstanceID uint64
+type ClassInstanceID   uint64
+type SpellID           uint64
+type ItemInstanceID    uint64
 
-`NewAreaID()` was added when `world` became part of authoritative state.
+const InvalidActorID           ActorID           = 0
+const InvalidFeatureInstanceID FeatureInstanceID = 0
+// ... etc.
+
+func NewActorID() ActorID
+func NewFeatureInstanceID() FeatureInstanceID
+func NewClassInstanceID() ClassInstanceID
+func NewSpellID() SpellID
+func NewItemInstanceID() ItemInstanceID
+func NewAreaID() AreaID
+```
 
 ### Stats (`stats.go`)
 
@@ -39,7 +48,6 @@ func (s Stats) Modifier(stat Stat) int  // (value - 10) / 2
 ### Action Economy (`action.go`)
 
 ```go
-type ActionType int
 type ActionCost int
 
 const (
@@ -51,11 +59,11 @@ const (
 )
 
 type TurnBudget struct {
-    ActionsUsed    int
-    AttacksUsed    int
+    ActionsUsed     int
+    AttacksUsed     int
     BonusActionUsed bool
-    ReactionUsed   bool
-    MovementUsed   DistanceTiles
+    ReactionUsed    bool
+    MovementUsed    DistanceTiles
 }
 ```
 
@@ -67,12 +75,12 @@ type TurnBudget struct {
 type Tag interface{ tag() }
 type Tags map[reflect.Type]Tag
 
-type DamageType int    // 12 types: Bludgeoning, Piercing, Slashing, Fire, ...
-type WeaponSkill int
-type AttackType int
+type DamageType     int
+type WeaponSkill    int
+type AttackType     int
 type WeaponCategory int
-type ArmorCategory int
-type WeaponMastery int
+type ArmorCategory  int
+type WeaponMastery  int
 ```
 
 ### Effects (`effect.go`)
@@ -80,12 +88,17 @@ type WeaponMastery int
 `types.Effect` is the lightweight value type for an applied condition. It is distinct from `domain/effect`, which manages the lifecycle.
 
 ```go
-type EffectType int  // 15 conditions + EffectRaging
+type EffectType string  // string constants like "Raging", "Charmed", etc.
+// 15 SRD conditions + EffectRaging + EffectDisengaged
 
 type Effect struct {
-    Type     EffectType
-    Duration Duration
-    // ...
+    Type              EffectType
+    FeatureSourceID   FeatureInstanceID
+    FeatureInstanceID FeatureInstanceID
+    ActorSourceID     ActorID
+    Concentration     bool
+    Duration          Duration
+    Ticks             Tick
 }
 
 func (e *Effect) Tick() bool  // returns true if expired after tick
@@ -94,10 +107,8 @@ func (e *Effect) Tick() bool  // returns true if expired after tick
 ### Duration (`duration.go`)
 
 ```go
-type Duration int  // Instantaneous, Round, Minute, Hour, Concentration, ...
+type Duration int  // DurationIndefinite, and other constants
 type Tick int
-
-func (d Duration) Ticks() int
 ```
 
 ### Distance & Position (`distance.go`, `pos.go`)
@@ -110,16 +121,14 @@ type DistanceTiles int
 
 type Pos struct{ X, Y int }
 
-func Adjacent8(p Pos) []Pos  // 8-directional neighbors
-func Adjacent4(p Pos) []Pos  // cardinal neighbors
-func IsAdjacent8(a, b Pos) bool
+func (p Pos) IsAdjacent8(other Pos) bool  // 8-directional adjacency check
 ```
 
 ### Faction (`faction.go`)
 
 ```go
-type FactionID int
 type Allegiance int  // Allied, Hostile, Neutral
+type FactionID  int
 ```
 
 ### Interfaces (`interfaces.go`)
@@ -128,51 +137,91 @@ Read-only views used across packages to avoid circular imports:
 
 ```go
 type ActorIdentity interface {
-    ActorID() ActorID
-    Name() string
+    ID() ActorID
+}
+
+type Progressor interface {
+    ActorIdentity
+    ClassLevel(ClassKey) int
 }
 
 type Combatant interface {
     ActorIdentity
-    HP() int
-    MaxHP() int
+    IsDead() bool
+    ClassLevel(ClassKey) int
     Stats() Stats
-    // ...
+    TurnBudget() TurnBudget
 }
 
-type Progressor interface { ... }
-type AttackerProgressor interface { ... }
-type Item interface { ... }
+type AttackerProgressor interface {
+    Combatant
+    Progressor
+}
 ```
 
 ### Keys (`feature_key.go`, `class_key.go`, `spell_key.go`)
 
-Typed string constants for every piece of content. Over 100 `FeatureKey` constants, 12 `ClassKey` constants, 200+ `SpellKey` constants. Keys identify specs and behavior registrations — not instances.
+Typed string constants for every piece of content. Over 100 `FeatureKey` constants, 12 `ClassKey` constants, and `SpellKey` constants. Keys identify specs and behavior registrations — not instances.
 
 ### Spells (`spells.go`)
 
 ```go
-type SpellSlotTable    map[int][]int  // level → slots per spell level
-type SpellSlotState    struct{ ... }
-type CasterProgression int
-type SpellcastingProfile struct{ ... }
+type SpellSlotState       struct{ ... }
+type SpellSourceKey       string
+type CasterProgression    int
+type SpellcastingProfile  struct{ ... }
 ```
 
 ### Items (`items.go`)
 
 ```go
 type ItemKey      string
-type ItemCategory int  // ItemItem, ItemWeapon, ItemArmor
+type ItemCategory int  // ItemWeapon, ItemArmor, ItemScroll, ItemTool,
+                       // ItemContainer, ItemPotion, ItemAmmo, ItemConsumable, ItemItem
+
+type Rarity int
+
+type Item interface {
+    Name()   string
+    ID()     ItemInstanceID
+    Rarity() Rarity
+    Type()   ItemCategory
+    Weight() int
+}
+
+type Inventory []*Item
+
+func (inv Inventory) GetItem(ItemInstanceID) Item
+
+type ActorEquipment struct {
+    Weapon *ItemInstanceID
+    Armor  *ItemInstanceID
+}
 
 type ItemTemplate struct {
     Key      ItemKey
-    Name     string
     Category ItemCategory
-    Rarity   Rarity
+    BaseName string
     Weight   int
+    Rarity   Rarity
+    Weapon   *WeaponSpec
+    Armor    *ArmorSpec
 }
 
-type Rarity int
+type WeaponSpec struct{ ... }
+type ArmorSpec  struct{ ... }
+```
+
+### Reactions (`reaction.go`)
+
+```go
+type ReactionTrigger int  // TriggerAfterAttack, TriggerAfterDamage, TriggerAfterMove
+```
+
+### Utils (`utils.go`)
+
+```go
+// ActorIDValue used for initiative sorting
 ```
 
 ---
@@ -187,12 +236,12 @@ Dice rolling without any project dependencies. The `dice` package defines its ow
 type Die int
 
 const (
-    D4  Die = 4
-    D6  Die = 6
-    D8  Die = 8
-    D10 Die = 10
-    D12 Die = 12
-    D20 Die = 20
+    D4   Die = 4
+    D6   Die = 6
+    D8   Die = 8
+    D10  Die = 10
+    D12  Die = 12
+    D20  Die = 20
     D100 Die = 100
 )
 
@@ -213,7 +262,9 @@ The local `rng` interface in `dice` is unexported. The resolver receives `intern
 ## Design Notes
 
 - **Stdlib-only** means these packages can be imported by anything without creating cycles.
-- **ActionCost iota+1** means zero-value intents can be detected and defaulted by resolvers.
+- **All IDs are `uint64`** with zero as the invalid sentinel; `InvalidActorID = 0` etc.
+- **`EffectType` is a string**, not an int — constants are human-readable values like `"Raging"`, making serialized state self-describing.
+- **`ActionCost` iota+1** means zero-value intents can be detected and defaulted by resolvers.
 - **Separate dice RNG interface** keeps the dice math independent of the concrete RNG implementation.
 - **Keys not specs** — types holds the key constants; specs and behavior registrations live in their own packages.
 
