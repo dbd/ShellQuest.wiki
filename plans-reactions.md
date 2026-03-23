@@ -2,13 +2,13 @@
 
 ## Context
 
-The reaction pipeline is fully wired and `OpportunityAttack` is implemented. One work item remains.
+The reaction pipeline is fully wired and `OpportunityAttack` is implemented.
 
 Per SRD 5.2.1: when a hostile creature voluntarily leaves your melee reach, you may use your reaction to make one melee weapon attack against it. Suppressed when the mover has the Disengaged effect.
 
 ---
 
-## Already Completed
+## Completed
 
 - `internal/domain/events/move.go` — `FromPos types.Pos` added
 - `internal/domain/resolve/move.go` — `FromPos: pos` set on emitted `Move` event
@@ -21,60 +21,7 @@ Per SRD 5.2.1: when a hostile creature voluntarily leaves your melee reach, you 
 - `internal/domain/types/feature_key.go` — `FeatureOpportunityAttack` added
 - `internal/domain/feature/opportunity_attack.go` — implemented; `ReactionSpec()` sets `Trigger: TriggerAfterMove`
 - `internal/domain/state/actor_factory.go` — `NewOpportunityAttack()` granted to all actors
+- `internal/client/client.go` — `Frame` has `ReactionPending`/`ReactionOptions`/`ReactionTrigger`; `Next()` handles `EventReaction`; `React()` and `EndTurn()` implemented
+- `internal/ui/tui/model.go` — `View()` renders reaction modal via `renderReactionsPicker` overlay when `frame.ReactionPending`; `Update()` handles `"."` for `EndTurn()`
 
----
-
-## Remaining Work
-
-### Work Item — Handle `EventReaction` in client (`internal/client/client.go`)
-
-`client.Next()` only handles `EventSnapshot`. `EventReaction` handling, `React()`, and TUI prompting are not yet implemented.
-
-Implement: handle `EventReaction` in `Next()`, expose reaction state on `Frame`, add a `React()` method. TUI must check `frame.ReactionPending` and send response.
-
-```go
-type Frame struct {
-    ...
-    ReactionPending bool
-    ReactionOptions []game.ReactionOption
-    ReactionTrigger types.ReactionTrigger
-}
-
-func (c *Client) Next() Frame {
-    evt := <-c.evts
-    switch e := evt.(type) {
-    case game.EventSnapshot:
-        c.applySnapshot(e.Snapshot)
-    case game.EventReaction:
-        c.applySnapshot(e.Snapshot)
-        c.frame.ReactionPending = true
-        c.frame.ReactionOptions = e.ReactionOptions
-        c.frame.ReactionTrigger = e.Trigger
-    }
-    return c.frame
-}
-
-func (c *Client) React(featureID types.FeatureInstanceID) {
-    c.cmds <- game.CommandIntent{
-        ActorID: c.currentActor,
-        Intent:  intent.IntentReact{FeatureInstanceID: featureID},
-    }
-    c.frame.ReactionPending = false
-    c.frame.ReactionOptions = nil
-}
-```
-
----
-
-## Files to Modify
-
-1. `internal/client/client.go` — handle `EventReaction`; add `React()`; reaction fields on `Frame`
-2. `internal/ui/tui/model.go` — prompt when `frame.ReactionPending`
-
----
-
-## Verification
-
-- `make build` — no compilation errors
-- `make test` — existing tests pass
-- Manual: player moves away from adjacent NPC → OA fires; player moves adjacent → no OA; player attacked → no OA prompt; NPC moves away from adjacent player → player prompted; Disengage → no OA
+Remaining work (reaction key handling, `IntentPass`, AI movement) tracked in `docs/plans/advance-turn.md`.
