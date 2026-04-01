@@ -20,7 +20,7 @@ The state package owns the authoritative in-memory representation of a game inst
 
 Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported — only reducers inside this package can call them. This is the package's core invariant.
 
-`Actor` implements `types.Saveable` via `ToParams()`, which covers all serializable fields (`id`, `name`, `hp`, `classes`, `features`, `effects`, `inventory`, `equipment`, etc.). Used by `internal/adapaters/save`.
+`Actor` implements `types.Saveable` via `ToParams()`, which covers all serializable fields (`id`, `name`, `hp`, `classes`, `features`, `effects`, `inventory`, `equipment`, etc.). Used by `internal/adapters/save`.
 
 `ProficiencyBonus()` sums total class levels and maps to the standard D&D proficiency table.
 

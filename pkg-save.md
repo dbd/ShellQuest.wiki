@@ -1,12 +1,11 @@
 # Save & Savedata
 
-Packages: `internal/adapaters/save`, `internal/savedata`
+Packages: `internal/adapters/save`, `internal/savedata`
 
-> Note: the directory name `adapaters` is a typo for `adapters` — known issue in the source tree.
 
 ## Purpose
 
-These two packages implement JSON save/load for the game state. `savedata` defines the wire format (plain structs with JSON tags, no domain types). `adapaters/save` owns the conversion between live `*state.State` / `*world.World` and those DTOs, and handles JSON marshaling to/from disk.
+These two packages implement JSON save/load for the game state. `savedata` defines the wire format (plain structs with JSON tags, no domain types). `adapters/save` owns the conversion between live `*state.State` / `*world.World` and those DTOs, and handles JSON marshaling to/from disk.
 
 ---
 
@@ -22,7 +21,7 @@ Defines `SaveFile` — the top-level JSON envelope holding a version field, a `G
 
 ---
 
-## adapaters/save
+## adapters/save
 
 ### Save / Load
 
