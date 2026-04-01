@@ -1,12 +1,16 @@
 # Controller
 
-Package: `internal/controller`
+Package: `internal/domain/controller`
 
 ## Purpose
 
 The controller package defines the per-actor decision interface. Each actor in the game has a controller that produces intents on demand. The game server calls the controller during that actor's turn to get what it wants to do next.
 
 **Key constraint:** `controller` does NOT import `game`. The dependency is one-way: `game → controller`. This prevents circular imports and keeps the controller interface stable and independently testable.
+
+### Why controller is in domain
+
+`controller` lives in `domain/` rather than alongside `game` because its interface carries **functional** dependencies: `CanReroll` (and future mid-resolution decision methods) directly affect game outcomes. This is categorically different from `trace`, where removing every `Sink.Emit` call would not change game state. Functional dependencies must be explicit in the import graph — hiding them behind a local interface in `resolve` would be architecturally dishonest.
 
 ---
 
@@ -16,6 +20,7 @@ The controller package defines the per-actor decision interface. Each actor in t
 type Controller interface {
     ID() types.ActorID
     NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
+    CanReroll(reason string) bool
 }
 ```
 
@@ -49,20 +54,25 @@ The controller receives a `*state.State` and `*registry.Registry` for read-only 
 
 ```go
 type PlayerController struct {
-    actorID types.ActorID
+    actorID      types.ActorID
+    canRerollFn  func(reason string) bool  // injected by server at construction
 }
 
-func NewPlayer(id types.ActorID) *PlayerController
+func NewPlayer(id types.ActorID, canRerollFn func(string) bool) *PlayerController
 
 func (c PlayerController) ID() types.ActorID { return c.actorID }
 func (c PlayerController) NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error) {
     return nil, nil  // sentinel
 }
+func (c PlayerController) CanReroll(reason string) bool {
+    if c.canRerollFn == nil { return false }
+    return c.canRerollFn(reason)
+}
 ```
 
-`PlayerController` is a sentinel. It always returns `nil, nil`. The game server does not call `NextIntent` for player actors — instead, it reads from the `cmds` channel directly when it is the player's turn.
+`PlayerController.NextIntent` is a sentinel — the game server reads from the `cmds` channel directly when it is the player's turn rather than calling `NextIntent`.
 
-This is a known design gap. The intended architecture would have `PlayerController` block on a channel send from the server. The current implementation shortcuts this by having the server distinguish player actors and handle them directly without going through the controller interface.
+`CanReroll` delegates to a callback injected by the server at construction. The callback closes over the server's `events` and `intents` channels: it sends `EventOptionalReroll` to the client and blocks on `intents` for a `CommandOptionalReroll` response. `PlayerController` itself never imports `game` types — the callback is a plain `func(string) bool`.
 
 ---
 
@@ -77,6 +87,7 @@ func NewAI(id types.ActorID) *AIController
 
 func (c AIController) ID() types.ActorID { return c.actorID }
 func (c AIController) NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
+func (c AIController) CanReroll(reason string) bool { return true }
 ```
 
 The AI controller uses a simple distance-based combat strategy:
@@ -102,11 +113,12 @@ The AI controller uses a simple distance-based combat strategy:
 ## Dependency Constraint
 
 ```
-game → controller    (game imports controller)
-controller ↛ game    (controller never imports game)
+game      → domain/controller    (game imports controller)
+resolve   → domain/controller    (resolve imports controller for ControllerLookup)
+controller ↛ game                (controller never imports game)
 ```
 
-The `TurnCtx` uses `*state.State` and `*registry.Registry` directly rather than going through game-level types. This means controller tests can be written without instantiating a full `Game`.
+`controller` lives in `domain/` because its interface is load-bearing: `CanReroll` affects game outcomes. The `TurnCtx` uses `*state.State` and `*registry.Registry` directly rather than going through game-level types, so controller tests can be written without instantiating a full `Game`.
 
 ---
 

@@ -249,6 +249,11 @@ internal/
 
     // planned: progression/ (chargen.go, levelup.go, grants.go)
 
+    controller/
+      controller.go   // Controller interface (ID(); NextIntent(); CanReroll(reason string) bool); ControllerCtx; TurnCtx
+      ai.go           // AIController — iterates available actions, picks intent; CanReroll returns true
+      player.go       // PlayerController — stub; CanReroll delegates to injected callback from server
+
   game/
     game.go           // Game struct, Config, NewGame, resolveCtx, lookup helpers (CombatantLookup, ActivatorLookup, HoarderLookup, ReactorLookup)
     apply.go          // Apply([]Event) — iterates events through state.Reduce
@@ -260,11 +265,6 @@ internal/
     command.go        // Command/ServerEvent interfaces; CommandIntent, CommandJoin, EventSnapshot, EventReaction, ReactionOption
     events.go         // RouteError — typed trace event for routing errors
     snapshot.go       // Snapshot, ActorSnapshot, CombatSnapshot, ExplorationSnapshot, WorldSnapshot
-
-  controller/
-    controller.go     // Controller interface (ID() ActorID; NextIntent(ControllerCtx, TurnCtx) (intent.Intent, error)); ControllerCtx (Sink trace.Sink); TurnCtx (ActorID, *state.State, *registry.Registry)
-    ai.go             // AIController — iterates available actions, picks intent
-    player.go         // PlayerController — stub; game server sends intents via command channel
 
   // planned: adapters/ (ui/view/, save/, net/)
 ```
@@ -293,8 +293,9 @@ internal/
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`
 - `progression` → `types`, `state`, `events`, `registry` (planned)
 - `controller` → `types`, `state`, `registry`, `intent`, `trace` (read-only TurnCtx; no game import — avoids cycle)
-- `game` → domain/*, `trace`, `rand`, `controller`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
-- `adapters` → `game`, `controller`, domain (planned)
+- `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`, `controller`
+- `game` → domain/*, `trace`, `rand`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
+- `adapters` → `game`, domain (planned)
 - **Domain must never import adapters**
 - **Only `game` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
 
@@ -701,7 +702,7 @@ Reducers apply them.
 
 Domain remains pure.
 
-## `internal/controller` — per-actor action manager
+## `internal/domain/controller` — per-actor action manager
 
 `Controller` is the interface between the game loop and an actor's decision-making:
 
@@ -709,6 +710,7 @@ Domain remains pure.
 type Controller interface {
     ID() types.ActorID
     NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
+    CanReroll(reason string) bool
 }
 
 type ControllerCtx struct {
@@ -718,12 +720,16 @@ type ControllerCtx struct {
 
 Two implementations:
 
-- **`AIController`** — iterates available actions from `TurnCtx`, scores them, returns the chosen intent immediately
-- **`PlayerController`** — stub; the game `Server` drives player turns by reading intents from a `CommandIntent` channel rather than calling `NextIntent`
+- **`AIController`** — iterates available actions from `TurnCtx`, scores them, returns the chosen intent immediately; `CanReroll` returns true
+- **`PlayerController`** — stub; the game `Server` drives player turns by reading intents from a `CommandIntent` channel rather than calling `NextIntent`; `CanReroll` delegates to an injected callback provided by the server
 
 `TurnCtx` is a read-only view (`ActorID`, `*state.State`, `*registry.Registry`). Controllers never mutate state; they only produce intents.
 
-`controller` does **not** import `game` — the dependency flows one way: `game` → `controller`.
+### Why controller is in domain
+
+`controller` lives in `domain/` — not alongside `game` — because its interface carries **functional** dependencies: `CanReroll` directly affects roll outcomes and therefore game state. This is categorically different from `trace`, where every `Sink.Emit` call could be removed with no change to game results. Functional dependencies must be explicit in the import graph. Hiding them behind a local interface in `resolve` (the way `Combatant` is defined locally) would be architecturally dishonest.
+
+`controller` does **not** import `game` — the dependency flows one way: `game` → `domain/controller`.
 
 ---
 
@@ -930,7 +936,7 @@ If something does not fit this model, fix the model.
 - **EffectManager** — actor's active effects with lifecycle caches
 - **Hook** — interface implemented by features for pipeline dispatch
 - **Game** — `internal/game.Game`; owns global state, turn order, and orchestrates the game loop
-- **Controller** — `internal/controller.Controller`; per-actor decision-maker; AI or player
+- **Controller** — `internal/domain/controller.Controller`; per-actor decision-maker; AI or player
 - **TurnCtx** — read-only view of state passed to a Controller each turn (`ActorID`, `*state.State`, `*registry.Registry`)
 - **ControllerCtx** — per-call context passed alongside TurnCtx; carries `trace.Sink`
 - **RNG** — randomness interface; only `internal/rand` implements it; injected by `game` into `resolve.Ctx`
