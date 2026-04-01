@@ -17,7 +17,7 @@ Packages: `internal/trace`, `internal/rand`
 | `events.Event` | `internal/domain/events` | State changes, reaction windows | Returned by resolver, applied via `state.Reduce` |
 | `trace.Event` | `internal/trace` | UI log, debug output, file logs | Emitted via `trace.Sink`; never affects state |
 
-A resolver call can do both: return `[]events.Event` (domain pipeline) and log to `Sink` (observability). These are orthogonal. A `Sink` is never a substitute for returning domain events.
+A resolver call can do both: return `[]events.Event` (domain pipeline) and log to `Sink` (observability). A `Sink` is never a substitute for returning domain events.
 
 ---
 
@@ -27,162 +27,60 @@ A resolver call can do both: return `[]events.Event` (domain pipeline) and log t
 
 Trace events split into two tiers based on whether they should reach the UI:
 
-**Typed events (SendToBridge = true):**
-- Structured events with named fields.
-- Routed to the `RingBufferSink` that feeds the UI log panel.
-- Used for player-visible information: attack results, damage numbers, ability activations.
+**Typed events (`SendToBridge() = true`):** Structured events with named fields. Routed to the `RingBufferSink` that feeds the UI log panel. Used for player-visible information: attack results, damage numbers, ability activations.
 
-**`EventRaw` (SendToBridge = false):**
-- Unstructured debug output.
-- Routed to file or stderr sinks only.
-- Used for developer diagnostics: hook dispatch sequences, intent routing, internal state.
+**`EventRaw` (`SendToBridge() = false`):** Unstructured debug output. Routed to file or stderr sinks only. Used for developer diagnostics. `EventRaw` is the base struct that typed events can embed.
 
-```go
-type Level uint8
-
-const (
-    Debug Level = iota
-    Info
-    Warn
-    Error
-)
-
-type EventType int
-
-const (
-    EventInstant  EventType = iota
-    EventSpanStart
-    EventSpanEnd
-)
-
-type Event interface {
-    Scope() string
-    Level() Level
-    Kind() string
-    String() string
-    SpanID() uint64
-    ParentSpanID() uint64
-    Type() EventType
-    SetSpanID(uint64)
-    SetParentSpanID(uint64)
-    SetType(EventType)
-    SendToBridge() bool
-}
-
-type EventRaw struct {
-    SpanId       uint64
-    ParentSpanId uint64
-    EventType    EventType
-    Lvl          Level
-    Scp          string
-    Name         string
-    Fields       map[string]any
-    Timestamp    time.Time  // auto-populated by CaptureSink if zero
-}
-
-func (e *EventRaw) SendToBridge() bool { return false }  // debug events stay server-side
-```
-
-Scope constants: `ScopeAction`, `ScopeCombat`, `ScopeSpell`, `ScopeMovement`, `ScopeAI`, `ScopeHook`, `ScopeGame`.
+The `Event` interface exposes scope, level, kind, string rendering, span IDs, event type, and the `SendToBridge()` flag. Scope constants (`ScopeAction`, `ScopeCombat`, `ScopeSpell`, `ScopeMovement`, `ScopeAI`, `ScopeHook`, `ScopeGame`) identify the domain area that emitted the event.
 
 ### Sink Interface
 
-```go
-type Sink interface {
-    Emit(e Event)
-    BeginSpan(e Event) (Sink, func(fields map[string]any))
-    Close() error
-}
-```
-
-**`Emit`** sends a single event downstream.
-
-**`BeginSpan`** opens a child span. Returns a child `Sink` (all events emitted to it are stamped with the span's ID) and an end function (call it with any final fields to close the span). Spans are used to group related events: a single attack action is a span containing BeforeAttack, roll, hit/miss, and damage events.
-
-**`Close`** flushes and closes the sink (e.g., flush file buffer).
+`Sink` has three methods:
+- `Emit(e Event)` — sends a single event downstream.
+- `BeginSpan(e Event) (Sink, func(fields map[string]any))` — opens a child span; returns a child sink (all events stamped with the span's ID) and an end function. Spans group related events: e.g., a single attack is a span containing BeforeAttack, roll, hit/miss, and damage events.
+- `Close() error` — flushes and closes the sink.
 
 ### Sink Implementations (`sinks.go`)
 
 | Sink | Description |
 |------|-------------|
-| `NopSink` | Discards all events; used in tests and when no observability is needed |
-| `CaptureSink` | Accumulates events in `Events []Event` public field; `Reset()` clears the slice; used by game to collect turn events for snapshot |
+| `NopSink` | Discards all events; used in tests |
+| `CaptureSink` | Accumulates events in a public slice; `Reset()` clears it; used by the game to collect turn events for snapshots |
 | `FileSink` | Writes `EventRaw` events to a file as JSON lines |
-| `RingBufferSink` | Fixed-capacity circular buffer; newest events overwrite oldest; feeds UI log |
+| `RingBufferSink` | Fixed-capacity circular buffer; newest events overwrite oldest; feeds the UI log |
 | `MultiSink` | Fan-out sink; emits to multiple child sinks |
-| `spanSink` | Internal — wraps a parent sink and stamps span ID on all emitted events |
+| `spanSink` | Internal — wraps a parent sink and stamps span ID on emitted events |
 
 ### Typical Game Setup
 
-```go
-captureSink := trace.NewCaptureSink()
-fileSink    := trace.NewFileSink("game.log")
-ringSink    := trace.NewRingBufferSink(200)
-sink        := trace.NewMultiSink(captureSink, fileSink, ringSink)
-```
+The game creates a `CaptureSink`, `FileSink`, and `RingBufferSink`, then fans them out via a `MultiSink`. After each turn, it reads and resets the `CaptureSink` to collect the turn's `SendToBridge` events and include them in the snapshot's `LogEvents` field.
 
-After each turn, the game reads `captureSink.Events`, filters by `SendToBridge()`, then calls `captureSink.Reset()`. The filtered events are included in the snapshot's `LogEvents` field for the UI.
-
-### Only Game Constructs Sinks
-
-Domain packages receive an injected `Sink` and only call `Emit` or `BeginSpan`. They never construct sinks. The `resolve.Ctx` carries a `Sink` for logging within resolvers. Hook contexts do not carry a `Sink` — hooks log by returning events or through the resolver's sink if passed explicitly.
+Domain packages receive an injected `Sink` and only call `Emit` or `BeginSpan`. They never construct sinks.
 
 ---
 
 ## internal/rand
 
-### RNG Interface and Implementations (`rand.go`)
+### RNG Interface and Implementations
 
-```go
-type RNG interface {
-    Roll(sides int) int
-}
+`rand.RNG` is the `Roll(sides int) int` interface. Two implementations:
 
-type Standard struct{ ... }  // stdlib PCG (math/rand/v2)
-type Fixed struct{ value int }  // always returns the same value
+- **`Standard`** — wraps Go's `math/rand/v2` PCG generator, seeded with a `uint64`. Used in production.
+- **`Fixed`** — always returns the same value. Used in tests for deterministic outcomes.
 
-func NewSeeded(seed uint64) *Standard
-func NewFixed(value int) *Fixed
-```
-
-**`Standard`** wraps Go's `math/rand/v2` PCG generator, seeded with a `uint64`. This is the implementation used in production.
-
-**`Fixed`** always returns the same value regardless of `sides`. Used in tests where the exact roll outcome needs to be deterministic.
-
-**`SeqRNG`** (in `testutil/rng.go`, not here) returns values from a sequence — more useful for tests with multiple dice rolls.
+`SeqRNG` (in `testutil/rng.go`, not here) returns values from a sequence — more useful for tests with multiple dice rolls.
 
 ### Injection Pattern
 
-Only `internal/game` creates and holds the concrete `RNG`. It passes it into `resolve.Ctx`:
-
-```go
-type Ctx struct {
-    RNG rand.RNG
-    // ...
-}
-```
-
-The resolver passes it to hook contexts that need dice:
-
-```go
-attackCtx := hooks.NewAttackCtx(ctx.RNG, ...)
-```
-
-Domain packages never import `internal/rand`. They use local `RNG` interface copies (in `hooks` and `dice`) that are satisfied by `*rand.Standard` without creating an import dependency.
-
-### Why Domain Never Imports rand
-
-The `internal/rand` package imports `math/rand/v2`. If domain packages imported `internal/rand`, they would transitively depend on the stdlib math package in a way that makes the dependency explicit in the import graph. More importantly, it would couple the domain to the concrete RNG strategy — swapping to a cryptographically secure RNG (for network play) would require touching domain packages.
-
-The local `RNG` interfaces in `hooks` and `dice` break this coupling. Any type satisfying `Roll(sides int) int` can be injected, including test doubles.
+Only `internal/game` creates and holds the concrete `RNG`. It passes it into `resolve.Ctx`, which passes it to hook contexts. Domain packages never import `internal/rand` — they use local `RNG` interface copies (`hooks.RNG`, `dice.RNG`) that are satisfied by `*rand.Standard` without creating an import dependency.
 
 ---
 
 ## What Is Missing
 
-- **Span IDs in UI** — `spanSink` stamps events with span IDs but the UI log does not currently display them; attack sequences are shown as flat lines.
-- **Log level filtering** — `FileSink` and `RingBufferSink` do not currently filter by level; all events at all levels are written.
-- **Named event types** — most resolver logging uses `EventRaw`; structured typed events with `SendToBridge: true` are not consistently used for player-visible information.
+- **Span IDs in UI** — attack sequences are shown as flat log lines; span grouping is not displayed.
+- **Log level filtering** — sinks do not filter by level; all events are written.
+- **Named event types** — most resolver logging uses `EventRaw`; structured typed events with `SendToBridge: true` are not consistently used.
 
 ---
 

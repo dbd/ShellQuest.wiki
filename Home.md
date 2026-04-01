@@ -250,9 +250,9 @@ internal/
     // planned: progression/ (chargen.go, levelup.go, grants.go)
 
     controller/
-      controller.go   // Controller interface (ID(); NextIntent(); CanReroll(reason string) bool); ControllerCtx; TurnCtx
-      ai.go           // AIController — iterates available actions, picks intent; CanReroll returns true
-      player.go       // PlayerController — stub; CanReroll delegates to injected callback from server
+      controller.go   // Controller interface (ID(); NextIntent(); Reroll(reason string) bool); ControllerCtx; TurnCtx
+      ai.go           // AIController — iterates available actions, picks intent; Reroll returns true
+      player.go       // PlayerController — stub; Reroll delegates to injected callback from server
 
   game/
     game.go           // Game struct, Config, NewGame, resolveCtx, lookup helpers (CombatantLookup, ActivatorLookup, HoarderLookup, ReactorLookup)
@@ -710,7 +710,7 @@ Domain remains pure.
 type Controller interface {
     ID() types.ActorID
     NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
-    CanReroll(reason string) bool
+    Reroll(reason string) bool
 }
 
 type ControllerCtx struct {
@@ -720,14 +720,14 @@ type ControllerCtx struct {
 
 Two implementations:
 
-- **`AIController`** — iterates available actions from `TurnCtx`, scores them, returns the chosen intent immediately; `CanReroll` returns true
-- **`PlayerController`** — stub; the game `Server` drives player turns by reading intents from a `CommandIntent` channel rather than calling `NextIntent`; `CanReroll` delegates to an injected callback provided by the server
+- **`AIController`** — iterates available actions from `TurnCtx`, scores them, returns the chosen intent immediately; `Reroll` returns true
+- **`PlayerController`** — stub; the game `Server` drives player turns by reading intents from a `CommandIntent` channel rather than calling `NextIntent`; `Reroll` delegates to an injected callback provided by the server
 
 `TurnCtx` is a read-only view (`ActorID`, `*state.State`, `*registry.Registry`). Controllers never mutate state; they only produce intents.
 
 ### Why controller is in domain
 
-`controller` lives in `domain/` — not alongside `game` — because its interface carries **functional** dependencies: `CanReroll` directly affects roll outcomes and therefore game state. This is categorically different from `trace`, where every `Sink.Emit` call could be removed with no change to game results. Functional dependencies must be explicit in the import graph. Hiding them behind a local interface in `resolve` (the way `Combatant` is defined locally) would be architecturally dishonest.
+`controller` lives in `domain/` — not alongside `game` — because its interface carries **functional** dependencies: `Reroll` directly affects roll outcomes and therefore game state. This is categorically different from `trace`, where every `Sink.Emit` call could be removed with no change to game results. Functional dependencies must be explicit in the import graph. Hiding them behind a local interface in `resolve` (the way `Combatant` is defined locally) would be architecturally dishonest.
 
 `controller` does **not** import `game` — the dependency flows one way: `game` → `domain/controller`.
 

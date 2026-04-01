@@ -21,96 +21,44 @@ The `feature.Registry` answers "how do I construct a `FeatureRaging` behavior in
 
 ## Registry Struct (`registry.go`)
 
-```go
-type Registry struct {
-    ClassRegistry ClassRegistry
-    // planned:
-    // SpellRegistry    SpellRegistry
-    // ItemRegistry     ItemRegistry
-    // FeatureRegistry  FeatureRegistry
-    // EffectRegistry   EffectRegistry
-    // SpeciesRegistry  SpeciesRegistry
-}
+`Registry` holds sub-registries for each content type. `New()` constructs one and calls `RegisterAll()` on each sub-registry. Currently only `ClassRegistry` is implemented; planned sub-registries are SpellRegistry, ItemRegistry, FeatureRegistry, EffectRegistry, and SpeciesRegistry.
 
-func New() *Registry
-```
-
-`New()` constructs a `Registry` and calls `RegisterAll()` on each sub-registry to populate from specs. Controllers and the game server receive a `*Registry` and use it for spec lookups.
-
-Currently only `ClassRegistry` is implemented.
+Controllers and the game server receive a `*Registry` for spec lookups.
 
 ---
 
 ## ClassRegistry (`class_registry.go`)
 
-```go
-type ClassRegistry struct {
-    specs map[types.ClassKey]specs.ClassSpec
-}
-
-func (r *ClassRegistry) Register(spec specs.ClassSpec)
-func (r *ClassRegistry) Get(key types.ClassKey) (specs.ClassSpec, bool)
-func (r *ClassRegistry) RegisterAll()
-```
-
-`RegisterAll()` loads all class specs from `internal/domain/specs/class`:
-- `specs.Barbarian()` → registered under `types.ClassBarbarian`
-
-The registry is populated once at startup and is read-only thereafter. Specs are value types — no pointers.
+Maps `types.ClassKey` to `specs.ClassSpec`. `RegisterAll()` loads all class specs — currently only `specs.Barbarian()`. The registry is populated once at startup and is read-only thereafter.
 
 ---
 
 ## Planned Registries
 
-These sub-registries are planned but not yet implemented:
-
-### SpellRegistry
-Will hold `SpellSpec` values keyed by `types.SpellKey`. Needed before the spell resolver can look up spell parameters (damage dice, save type, range, components).
-
-### ItemRegistry
-Will hold default `types.ItemTemplate` values keyed by `types.ItemKey`, unifying the separate `items.Registry` under `domain/registry.Registry`. Unlike other spec registries, the template is only the starting default — callers apply `With*` modifiers before calling `NewItem()`, so the registry cannot be used to derive the full state of an item instance. For that, read the item from the actor's inventory.
-
-### FeatureRegistry (spec side)
-Will hold `FeatureSpec` for standalone features not tied to a class (e.g., Feat: Great Weapon Master). Distinct from `feature.Registry` which holds behavior factories.
-
-### EffectRegistry
-Will hold specs for conditions — duration defaults, saving throw types, condition descriptions. Currently `types.EffectType` is just an enum with no associated spec.
-
-### SpeciesRegistry
-Will hold `SpeciesSpec` values keyed by `types.SpeciesKey` (not yet defined). Needed for racial traits, movement speeds, size categories.
+- **SpellRegistry** — `SpellSpec` values keyed by `types.SpellKey`; needed before the spell resolver can look up spell parameters.
+- **ItemRegistry** — default `types.ItemTemplate` values keyed by `types.ItemKey`, unifying the separate `items.Registry`. The template is the starting default only — callers apply modifications before calling `NewItem()`.
+- **FeatureRegistry (spec side)** — `FeatureSpec` for standalone features not tied to a class (e.g., Feat: Great Weapon Master). Distinct from `feature.Registry` which holds behavior factories.
+- **EffectRegistry** — specs for conditions: duration defaults, saving throw types, descriptions.
+- **SpeciesRegistry** — `SpeciesSpec` values keyed by `types.SpeciesKey`; needed for racial traits, movement speeds, size categories.
 
 ---
 
 ## How Registries Relate to Feature Factories
 
-The relationship between content specs and behavior factories:
+The class registry says *what* to grant. The feature registry says *how* to construct it. They connect only through `types.FeatureKey`:
 
 ```
-ClassSpec (from ClassRegistry)
-  └── LevelGrant{Level: 1, FeatureKey: FeatureRage}
-        └── triggers reduceGrantFeature
-              └── State.Features.NewWithParams(FeatureRage, params)
-                    └── feature.Registry (behavior) factory
-                          └── returns *Rage feature instance
+ClassSpec → LevelGrant{FeatureKey: FeatureRage}
+  → reduceGrantFeature
+    → State.Features.NewWithParams(FeatureRage, params)
+      → feature.Registry factory → *Rage instance
 ```
-
-The class registry says *what* to grant. The feature registry says *how* to construct it. They are connected only by `types.FeatureKey`.
 
 ---
 
 ## Registry in the Game Layer
 
-The `*Registry` is passed to controllers via `controller.TurnCtx`:
-
-```go
-type TurnCtx struct {
-    ActorID  types.ActorID
-    State    *state.State
-    Registry *registry.Registry
-}
-```
-
-Controllers can look up class specs to inform AI decisions (e.g., "can this actor cast spells?"). The registry is read-only from the controller's perspective.
+`*Registry` is passed to controllers via `TurnCtx` so they can look up class specs to inform decisions (e.g., "can this actor cast spells?"). Read-only from the controller's perspective.
 
 ---
 

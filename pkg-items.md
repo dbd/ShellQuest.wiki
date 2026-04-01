@@ -12,120 +12,36 @@ Items are **variable content** — unlike spells, features, or species, two item
 
 ## Interfaces (`interfaces.go`)
 
-```go
-type Weapon interface {
-    types.Item
-    Category() types.WeaponCategory
-    Range() (types.DistanceFeet, types.DistanceFeet)  // (normal, long)
-    ToHit() int
-    BaseDamage() int
-    RollDamage() dice.Dice
-    Tags() types.Tags
-}
+The `types.Item` base interface (from `internal/domain/types`) requires `InstanceID()`, `Key()`, `Category()`, `Name()`, and `ToParams()`. The items package extends this with:
 
-type Armor interface {
-    types.Item
-    Category() types.ArmorCategory
-    AC() int
-    Strength() int   // minimum strength requirement
-    Stealth() bool   // true = disadvantage on Stealth checks
-    Tags() types.Tags
-}
-
-type Tool interface {
-    types.Item
-    Ability() types.Stat
-    DC() int
-    Crafts() []types.Item
-}
-
-type Equipable interface {
-    types.Item
-    GrantedFeature() *types.FeatureInstanceID  // nil if none
-    SetGrantedFeature(id types.FeatureInstanceID)
-    ClearGrantedFeature()
-}
-```
-
-`types.Item` (from `internal/domain/types`) is the base:
-```go
-type Item interface {
-    InstanceID() types.ItemInstanceID
-    Key() types.ItemKey
-    Category() types.ItemCategory
-    Name() string
-}
-```
+- **`Weapon`** — adds `Category()` (weapon category), `Range()` (normal/long), `ToHit()`, `BaseDamage()`, `RollDamage()` (returns `dice.Dice`), and `Tags()`.
+- **`Armor`** — adds `Category()` (armor category), `AC()`, `Strength()` (minimum STR requirement), `Stealth()` (disadvantage flag), and `Tags()`.
+- **`Tool`** — adds `Ability()`, `DC()`, and `Crafts()`.
+- **`Equipable`** — adds `GrantedFeature()`, `SetGrantedFeature()`, `ClearGrantedFeature()` for equipment-spawned features.
 
 ---
 
 ## Item Struct (`item.go`)
 
-```go
-type Item struct {
-    id   types.ItemInstanceID
-    name string
-    spec types.ItemTemplate
-}
-
-func NewItem(spec types.ItemTemplate) Item
-```
-
-The caller modifies the template before passing it to `NewItem()`. All tags and attributes come from that template — they do not change after construction.
-
-### TODO: `With*` helpers on `ItemTemplate`
-
-`types.ItemTemplate` should gain functional modifier methods analogous to the `testutil.Actor` `With*` builders, so callsites can concisely construct variant items:
-
-```go
-// desired API — not yet implemented
-TemplateDagger().WithTags(types.Tags{types.Burning: struct{}{}})
-```
-
-This makes one-off item construction readable without manual struct field mutation.
+`Item` wraps a `types.ItemTemplate` and generates an `ItemInstanceID` at construction time via `NewItem(spec)`. The caller modifies the template before passing it — all tags and attributes come from the template and do not change after construction.
 
 ---
 
 ## Registry (`registry.go`)
 
-```go
-type Registry struct {
-    templates map[types.ItemKey]types.ItemTemplate
-}
-
-func (r *Registry) Register(tmpl types.ItemTemplate)
-func (r *Registry) Get(key types.ItemKey) (types.ItemTemplate, bool)
-func RegisterDefaultItems(r *Registry)
-```
-
-The registry holds the default template for each item key. `RegisterDefaultItems` currently registers only the Dagger. Callers retrieve the template, apply any `With*` modifications, then call `NewItem()`.
+The registry holds default `ItemTemplate` values keyed by `types.ItemKey`. Callers retrieve a template, apply any modifications, then call `NewItem()`. `RegisterDefaultItems` currently registers only the Dagger.
 
 ---
 
-## Armor Implementation (`armor.go`)
+## Weapon and Armor Implementations
 
-Implements the `Armor` interface. Reads `BaseAC` and `MaxDEXBonus` from the underlying `types.ItemTemplate`.
-
-## Weapon Implementation (`weapon.go`)
-
-Implements the `Weapon` interface. Reads damage dice, damage type, range, and properties from the `types.ItemTemplate`.
+`Weapon` and `Armor` concrete types read damage dice, damage type, range, properties, and AC from the underlying `types.ItemTemplate`.
 
 ---
 
 ## Dagger (`items/weapon/dagger.go`)
 
-```go
-func TemplateDagger() types.ItemTemplate
-```
-
-Returns the default `ItemTemplate` for the dagger:
-- Category: `ItemWeapon`
-- Damage: 1d4 Piercing
-- Normal range: melee (1 tile / 5 feet)
-- Long range: thrown (4 tiles / 20 feet)
-- Properties: Finesse, Light, Thrown
-
-This is the only concrete weapon currently defined.
+`TemplateDagger()` returns the default `ItemTemplate` for the dagger: 1d4 Piercing damage, melee normal range, 4-tile thrown long range, Finesse/Light/Thrown properties. This is the only concrete weapon currently defined.
 
 ---
 
@@ -133,23 +49,9 @@ This is the only concrete weapon currently defined.
 
 Actors carry items in two structures:
 - **Inventory** — all owned items, regardless of whether equipped.
-- **Equipment** — items currently equipped, indexed by `EquipmentSlot` (MainHand, OffHand, Armor, etc.).
+- **Equipment** — items currently equipped, indexed by slot (MainHand, OffHand, Armor, etc.).
 
-An item in `Equipment` is also in `Inventory`. Unequipping moves it back to inventory-only status; dropping removes it from both.
-
-`actor.EquippedWeapon()` returns the weapon in the MainHand slot if present. The attack resolver calls this to get damage dice.
-
----
-
-## ResolveEquipIntent Flow
-
-1. `HoarderLookup(actorID)` → get actor.
-2. Check `ItemInstanceID` is in `actor.Inventory()`.
-3. Determine `Slot()` from the item.
-4. If `actor.Equipment()[slot]` is occupied: emit `UnequipItem{TargetID, currentItemID}`.
-5. Emit `EquipItem{TargetID, itemID}`.
-
-The reducer `reduceEquipItem` moves the item into the equipment map. `reduceUnequipItem` moves it back to inventory-only.
+An item in `Equipment` is also in `Inventory`. `actor.EquippedWeapon()` returns the weapon in the MainHand slot; the attack resolver calls this to get damage dice.
 
 ---
 
@@ -157,9 +59,8 @@ The reducer `reduceEquipItem` moves the item into the equipment map. `reduceUneq
 
 - **`With*` helpers on `ItemTemplate`** — no functional modifier methods yet; callers must mutate structs directly.
 - **Item content** — only Dagger exists; no swords, axes, bows, armor, shields, or consumables.
-- **Armor items** — no armor templates defined; equipping armor is coded but has no content to equip.
-- **Consumables** — no potion or scroll item type.
-- **Item registry integration** — `Registry` exists but is not passed through `NewState`; items are not yet looked up from the registry during gameplay.
+- **Armor items** — no armor templates defined.
+- **Item registry integration** — `Registry` exists but is not passed through `NewState`.
 
 ---
 
