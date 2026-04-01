@@ -50,7 +50,7 @@ Typed string constants for every piece of content: `FeatureKey` (100+ constants)
 
 ### Items (`items.go`)
 
-`types.Item` is the base item interface including `ToParams() Params` (all items implement `Saveable`). `Inventory` is `[]*Item` with key and ID lookups. `ActorEquipment` holds optional `*ItemInstanceID` pointers for weapon/armor slots. `ItemTemplate` is the default spec; `ItemSpec` is the save-wire form pairing a key with a flat params map.
+`types.Item` is the base item interface including `ToParams() Params` (all items implement `Saveable`). `Inventory` is `[]*Item` with key and ID lookups. `ActorEquipment` holds two optional `*ItemInstanceID` pointers: `Weapon` and `Armor`. `ItemTemplate` is the default spec; `ItemSpec` is the save-wire form pairing a key with a flat params map.
 
 ### Reactions, Roll Types, Faction
 

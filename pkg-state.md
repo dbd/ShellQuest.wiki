@@ -42,7 +42,7 @@ Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported
 
 **`reduceMove`** — calls `s.World.PlaceActor` (positions live on the world, not the actor).
 
-**`reduceEquipItem`** — looks up the item in inventory, spawns a weapon or armor feature, links its ID on the equipment slot.
+**`reduceEquipItem`** — looks up the item in inventory, spawns a weapon or armor feature, links its ID on the corresponding `ActorEquipment` field (`Weapon` or `Armor`).
 
 **`reduceGrantFeature`** — TODO stub; needed for level-up grants. Effect-spawned features bypass this via `reduceApplyEffect`.
 

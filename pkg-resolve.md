@@ -64,7 +64,7 @@ Validates that the target position is in `types.Adjacent8(currentPos)`, then emi
 
 ## ResolveEquipIntent (`item.go`)
 
-Looks up the actor via `HoarderLookup`, validates the item is in inventory, unequips the current item in the slot if occupied, then emits `EquipItem`.
+Looks up the actor via `HoarderLookup`, validates the item is in inventory, unequips the current weapon or armor if one is already equipped, then emits `EquipItem`.
 
 ---
 

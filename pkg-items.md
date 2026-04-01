@@ -49,9 +49,9 @@ The registry holds default `ItemTemplate` values keyed by `types.ItemKey`. Calle
 
 Actors carry items in two structures:
 - **Inventory** — all owned items, regardless of whether equipped.
-- **Equipment** — items currently equipped, indexed by slot (MainHand, OffHand, Armor, etc.).
+- **Equipment** — `ActorEquipment` holds two optional pointers: `Weapon *ItemInstanceID` and `Armor *ItemInstanceID`.
 
-An item in `Equipment` is also in `Inventory`. `actor.EquippedWeapon()` returns the weapon in the MainHand slot; the attack resolver calls this to get damage dice.
+An item in `Equipment` is also in `Inventory`. `actor.EquippedWeapon()` returns the equipped weapon; the attack resolver calls this to get damage dice.
 
 ---
 
