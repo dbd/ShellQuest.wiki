@@ -12,7 +12,7 @@ The rules package computes derived values from actor state — AC, action capaci
 
 ### Interfaces
 
-The rules package defines minimal interfaces to avoid importing `*state.Actor` directly. Key interfaces: `Actor` (just `Stats()`), `TurnActor` (adds `TurnBudget()`), `Mover` (adds `Movement()`), `Equipper` (adds `EquippedArmor()`, `EquippedWeapon()`, `Stats()`), `Reactor` (adds `HasEffect()`). A `Factioner` interface exists but is empty — the faction system is not yet implemented.
+The rules package defines minimal interfaces to avoid importing `*state.Actor` directly. Key interfaces: `Actor` (just `Stats()`), `TurnActor` (adds `TurnBudget()`), `Mover` (adds `Movement()`), `Equipper` (adds `EquippedArmor()`, `EquippedWeapon()`, `Stats()`), `Reactor` (adds `HasEffect()`), `Factioner` (adds `ID()` and `Groups() []faction.Group`).
 
 All interfaces are satisfied by `*state.Actor` and by `testutil.Actor`.
 
@@ -36,9 +36,11 @@ All interfaces are satisfied by `*state.Actor` and by `testutil.Actor`.
 
 `CanReact(attacker, reactor Reactor, ctx ReactionCtx)` checks whether `reactor` can react given the spatial context. Currently only `TriggerAfterMove` is handled — it checks adjacency, disengaged status, and reaction availability.
 
-### IsHostile
+### RelationBetween and IsHostile
 
-`IsHostile(source, target Factioner)` is a stub that always returns `true`. Used by `game.allEnemies()`. Faction system not yet implemented.
+`RelationBetween(source, target Factioner) targeting.Relation` computes the relationship between two actors: `RelationSelf` if IDs match, `RelationHostile` if any of source's groups lists target's groups as hostile, otherwise `RelationNeutral`. This is the shared entry point for all hostility checks — the AI uses it with `targeting.FilterEnemies`, and future spell resolvers will use it with their own filter.
+
+`IsHostile(source, target Factioner) bool` is a convenience wrapper over `RelationBetween`.
 
 ---
 
@@ -61,7 +63,7 @@ A single attack does NOT track "how many attacks are left" on the `TurnBudget`. 
 - **Save DC** — no spell save DC calculation.
 - **Resistances** — no `rules.HasResistance(actor, damageType)` function; Raging resistance is hard-coded in the Raging feature's hook.
 - **Proficiency** — no proficiency bonus calculation; needed for attack bonus and save DC.
-- **Faction system** — `Factioner` is empty; `IsHostile` always returns true.
+- **RelationFriendly** — `RelationBetween` currently returns `RelationNeutral` for non-hostile pairs; `RelationFriendly` is not yet computed (requires explicit ally group relationships).
 - **Condition effects on capacity** — Has* predicates do not check conditions like Incapacitated or Paralyzed.
 
 ---
@@ -81,7 +83,7 @@ A single attack does NOT track "how many attacks are left" on the `TurnBudget`. 
 ## What Is Missing in Targeting
 
 - **Not wired to resolver** — `TargetSpec` is defined but not used by any current resolver; resolvers do not validate targets through it.
-- **Not wired to AI** — the AI does raw distance comparisons instead of using `TargetSpec` or `Filter`.
+- **Not wired to AI via TargetSpec** — the AI uses `targeting.FilterEnemies` and `rules.RelationBetween` directly; full `TargetSpec` (range, LOS) is not yet consulted.
 - **Not wired to UI** — the player client does not present a targeting mode using `TargetSpec`.
 - **Range validation** — the attack resolver does not validate weapon range against distance.
 
@@ -93,4 +95,4 @@ A single attack does NOT track "how many attacks are left" on the `TurnBudget`. 
 - Wire `TargetSpec` into `ResolveAttackIntent` and `ResolveActivateIntent` for range and relation validation.
 - Wire `TargetSpec` into the UI for targeting cursor mode.
 - Add `rules.HasResistance(actor, damageType)` as a proper resistance query.
-- Implement the faction system so `IsHostile` uses actual allegiance data.
+- Implement `RelationFriendly` — explicit ally group definitions or effect-based overrides.

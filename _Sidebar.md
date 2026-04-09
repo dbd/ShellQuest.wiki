@@ -19,6 +19,7 @@
 
 ### World & Content
 - [World](pkg-world)
+- [Faction](pkg-faction)
 - [Items](pkg-items)
 - [Specs](pkg-specs)
 - [Registry](pkg-registry)

@@ -16,11 +16,11 @@ The state package owns the authoritative in-memory representation of a game inst
 
 ## Actor
 
-`Actor` is an opaque struct. Externally it exposes read-only accessors: HP/MaxHP, IsDead, Stats, Movement (feet), TurnBudget, ProficiencyBonus, ClassLevel, SpellSlotsRemaining, Equipment, Inventory, EquippedWeapon/EquippedArmor, Features/Effects lists, HasFeature/HasEffect/HasAnyEffect queries, and all hook delegation methods (`BeforeAttackHooks()`, `OnHitHooks()`, etc. — one per hook category, delegating to the internal `feature.Manager`).
+`Actor` is an opaque struct. Externally it exposes read-only accessors: HP/MaxHP, IsDead, Stats, Movement (feet), TurnBudget, ProficiencyBonus, ClassLevel, SpellSlotsRemaining, Equipment, Inventory, EquippedWeapon/EquippedArmor, Features/Effects lists, HasFeature/HasEffect/HasAnyEffect queries, `Groups() []faction.Group` (the actor's faction memberships), and all hook delegation methods (`BeforeAttackHooks()`, `OnHitHooks()`, etc. — one per hook category, delegating to the internal `feature.Manager`).
 
 Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported — only reducers inside this package can call them. This is the package's core invariant.
 
-`Actor` implements `types.Saveable` via `ToParams()`, which covers all serializable fields (`id`, `name`, `hp`, `classes`, `features`, `effects`, `inventory`, `equipment`, etc.). Used by `internal/adapters/save`.
+`Actor` implements `types.Saveable` via `ToParams()`, which covers all serializable fields (`id`, `name`, `hp`, `classes`, `features`, `effects`, `inventory`, `equipment`, `groups`, etc.). Groups are serialized as `[]types.GroupKey` strings and reconstructed via `faction.Lookup` on load. Used by `internal/adapters/save`.
 
 `ProficiencyBonus()` sums total class levels and maps to the standard D&D proficiency table.
 

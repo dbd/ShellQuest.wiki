@@ -52,9 +52,13 @@ Typed string constants for every piece of content: `FeatureKey` (100+ constants)
 
 `types.Item` is the base item interface including `ToParams() Params` (all items implement `Saveable`). `Inventory` is `[]*Item` with key and ID lookups. `ActorEquipment` holds two optional `*ItemInstanceID` pointers: `Weapon` and `Armor`. `ItemTemplate` is the default spec; `ItemSpec` is the save-wire form pairing a key with a flat params map.
 
-### Reactions, Roll Types, Faction
+### Reactions and Roll Types
 
-`ReactionTrigger` (int enum: `TriggerAfterAttack`, `TriggerAfterDamage`, `TriggerAfterMove`). `RollType` (int enum with `String()` method: ability check, attack, saving throw, skill check, initiative). `Allegiance` / `FactionID` for the faction system (not yet active).
+`ReactionTrigger` (int enum: `TriggerAfterAttack`, `TriggerAfterDamage`, `TriggerAfterMove`). `RollType` (int enum with `String()` method: ability check, attack, saving throw, skill check, initiative).
+
+### GroupKey (`faction.go`)
+
+`GroupKey` is a typed string identifying a faction group. Named constants (`GroupKeyGoblin`, `GroupKeyAdventurer`, etc.) live here. The `Group` interface and builtin group instances live in `internal/domain/faction`.
 
 ### Saveable (`param.go`)
 

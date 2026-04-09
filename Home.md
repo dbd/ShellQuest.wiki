@@ -141,7 +141,7 @@ internal/
       pos.go          // Pos (row/col), IsAdjacent8()
       distance.go     // DistanceFeet, DistanceTiles, conversion helpers
       duration.go     // Tick type, duration helpers
-      faction.go      // Allegiance, Faction types
+      faction.go      // GroupKey type and named GroupKey constants
       utils.go        // misc small helpers
 
     dice/
@@ -181,6 +181,10 @@ internal/
         barbarian.go  // BarbariamSpec — SRD Barbarian class spec
       // planned: spell/, item/, feature/, effect/, species/ subdirectories
 
+    faction/
+      group.go    // Group interface (Key, Name, IsHostileTo); StaticGroup concrete type; New constructor; Lookup(GroupKey) (Group, bool)
+      groups.go   // builtin Group vars (Goblin, Bandit, Guard, Adventurer, Townsfolk, Neutral, Undead, Beast, Civilized); Lookup switch
+
     registry/
       registry.go         // Registry struct; holds sub-registries; currently wraps ClassRegistry
       class_registry.go   // ClassRegistry — maps ClassKey → ClassSpec
@@ -196,7 +200,7 @@ internal/
         dagger.go     // Dagger item definition
 
     rules/
-      rules.go    // AC(); MaxActions/MaxAttacks/MaxMovement(); Has* capacity functions (HasAction, HasAttack, HasBonusAct, HasReaction, HasMovement); CanReact(attacker, reactor, ReactionCtx); IsHostile(); Modifier(); Actor/TurnActor/Mover/Equipper/Stater/Factioner/Reactor interfaces
+      rules.go    // derived-value queries (AC, Has*, CanReact); Factioner interface (ID, Groups); RelationBetween; IsHostile
       // planned: attack bonus, save DC, resistances, advantage, proficiency
 
     targeting/
@@ -251,7 +255,7 @@ internal/
 
     controller/
       controller.go   // Controller interface (ID(); NextIntent(); Reroll(reason string) bool); ControllerCtx; TurnCtx
-      ai.go           // AIController — iterates available actions, picks intent; Reroll returns true
+      ai.go           // AIController — deterministic target selection via ClosestActors + FilterEnemies; Reroll returns true
       player.go       // PlayerController — stub; Reroll delegates to injected callback from server
 
   game/
@@ -279,12 +283,13 @@ internal/
 - `testutil` → `types`, `hooks`, `items`, `dice` (test helper; never imported by production code)
 - `types` → stdlib, `dice`
 - `dice` → stdlib only (local `RNG` interface; never imports `rand`)
-- `state` → `types`, `feature`, `feature/class`, `feature/effects`, `effect`, `events`
+- `state` → `types`, `faction`, `feature`, `feature/class`, `feature/effects`, `effect`, `events`
 - `events` → `types`
 - `intent` → `types`
 - `specs/*` → `types`
 - `registry` → `specs/*`, `types`
-- `rules` → `types`, `state`, `registry`
+- `faction` → `types`
+- `rules` → `types`, `faction`, `targeting`
 - `trace` → stdlib only
 - `targeting` → `types`
 - `hooks` → `types`, `targeting`, `intent`
@@ -292,7 +297,7 @@ internal/
 - `effect` → `types`, `events`, `registry`
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`
 - `progression` → `types`, `state`, `events`, `registry` (planned)
-- `controller` → `types`, `state`, `registry`, `intent`, `trace` (read-only TurnCtx; no game import — avoids cycle)
+- `controller` → `types`, `state`, `registry`, `intent`, `rules`, `targeting`, `trace` (read-only TurnCtx; no game import — avoids cycle)
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`, `controller`
 - `game` → domain/*, `trace`, `rand`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
 - `adapters` → `game`, domain (planned)
@@ -320,7 +325,7 @@ Cycles are a design failure.
 
 Each `Actor` contains:
 
-- Identity (`ActorID`, name, allegiance)
+- Identity (`ActorID`, name, groups)
 - Progression (`ClassLevels`)
 - Resources (HP, spell slots, movement speed, action economy `TurnBudget`)
 - Inventory/equipment references

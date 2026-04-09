@@ -42,14 +42,14 @@ type Controller interface {
 
 `AIController.Reroll` always returns `true` — the AI always accepts rerolls.
 
-`NextIntent` uses a simple distance-based combat strategy:
-1. Find self and nearest target by iterating `turn.State.Actors`.
-2. Gate on `rules.HasAction(actor) && rules.HasAttack(actor)` — return nil if either is exhausted.
-3. Check distance to target: if within melee range (`distance <= 1`) or weapon range, emit `IntentAttack` (with `Disadvantage: true` for long range). Otherwise return nil.
+`NextIntent` uses a distance-based combat strategy:
+1. Call `world.ClosestActors` to get candidates sorted by Chebyshev distance, ties broken by ActorID — fully deterministic.
+2. Walk candidates: skip dead actors; pick the first one where `targeting.FilterEnemies.Allows(rules.RelationBetween(actor, candidate))` is true.
+3. Gate on `rules.HasAction(actor) && rules.HasAttack(actor)` — return nil if either is exhausted.
+4. Check distance to target: if within melee range (`distance <= 1`), emit `IntentAttack`. Otherwise return nil.
 
 ### Known Issues
 
-- **Map iteration is non-deterministic** — iterating `state.Actors` (a `map`) produces different target selections each call.
 - **No movement** — the AI does not emit `IntentMove` to close distance; it passes immediately when no target is in range.
 - **No exploration behavior** — only acts in combat.
 
@@ -69,7 +69,6 @@ controller ↛ game
 
 ## What Is Missing
 
-- **Deterministic target selection** — AI should use a deterministic ordering (nearest, then by ActorID) instead of map iteration.
 - **AI movement** — AI should emit `IntentMove` to close distance when no target is in range.
 - **Exploration AI** — no wandering, patrolling, or area awareness.
 - **Reaction controller** — AI reaction is handled in `Server.collectReactions`, bypassing the controller interface.
@@ -78,6 +77,5 @@ controller ↛ game
 
 ## Next Steps
 
-- Implement deterministic target selection: sort candidates by distance, break ties by ActorID.
 - Add `IntentMove` generation: if no target in range, find the nearest enemy and move one tile toward it.
 - Implement proper `PlayerController` blocking via a `chan intent.Intent` passed in at construction.
