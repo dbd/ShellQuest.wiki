@@ -40,6 +40,12 @@ The world package manages spatial state: the tile map, actor positions, line of 
 
 ---
 
+## Pathfinding (`path.go`)
+
+`World.Path(from, to, passable)` is an A* implementation using Chebyshev heuristic. Explores 8-directional neighbors. When `passable` is true, skips non-passable tiles and occupied actor positions. Returns the ordered path of positions (not including `from`), or an error if no path exists. Not yet wired into AI movement.
+
+---
+
 ## Placement (`place.go`)
 
 `PlaceActor`, `MoveActor`, `RemoveActor`, and `Swap` all return errors. `MoveActor` validates that the destination is passable and not occupied, then updates both `ActorPos` and `Occupant`. `Swap` exchanges two actors' positions for teleportation or forced movement.
@@ -66,15 +72,15 @@ Position is not stored on `Actor` — it is always queried from `World`. The gam
 
 ## What Is Missing
 
-- **Pathfinding** — no A* algorithm; the AI cannot navigate around obstacles.
 - **Area transitions** — no multi-area support; `AreaID` exists but there is no mechanism for moving between areas.
 - **Terrain effects** — no difficult terrain or movement cost modifiers.
 - **Fog of war** — no per-actor visibility tracking.
+- **AI pathfinding** — `Path` exists but is not yet wired into AI movement; the AI still cannot navigate around obstacles.
 
 ---
 
 ## Next Steps
 
-- Implement A* pathfinding so the AI can navigate around obstacles.
+- Wire `Path` into AI movement so actors navigate around obstacles.
 - Add fog of war as a per-actor `Visible map[types.Pos]bool` updated each turn by LOS sweeps.
 - Add area transition support: `ExitTile` type, area loading, actor transfer between worlds.

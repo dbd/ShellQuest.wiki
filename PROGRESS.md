@@ -20,7 +20,7 @@ See package docs for what is implemented in each package.
 | Species specs | `specs/species/` empty (but `feature/species/` has Lucky) |
 | Item content | Only Dagger exists; no armor items, consumables |
 | Spec registries | Only ClassRegistry implemented; SpellRegistry, ItemRegistry, EffectRegistry, SpeciesRegistry planned |
-| Pathfinding | No pathfinding; AI cannot navigate around obstacles |
+| AI pathfinding | `World.Path` (A*) exists but not wired into AI movement |
 | Progression / level-up | `internal/domain/progression/` not started |
 | Save/load: load flow in server | `Reconstruct` implemented; not yet wired into server startup "continue" path |
 | Area transitions | No multi-area support yet |
@@ -38,4 +38,4 @@ Vertical stack, in priority order:
 4. **Raging dispel** — `Raging.Dispel()` via `OnTurnEnd` hook dispatch
 5. **Attack bonus** — implement `rules.AttackBonus(actor)` using STR/DEX modifier + proficiency
 6. **Spell resolver** — `resolve_spell.go` for attack-roll + save spells
-7. **Wall rendering** — `WorldSnapshot` doesn't include wall data; TUI map shows no walls
+7. **Wire procedural generation** — replace `NewSimpleWorld()` in server startup with `WorldGenerator`; expose seed in spec for save/load reproducibility

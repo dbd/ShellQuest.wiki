@@ -235,8 +235,15 @@ internal/
       place.go      // Place struct, tile types
       distance.go   // distance calculations between positions
       los.go        // line-of-sight queries
+      path.go       // A* pathfinding; World.Path(from, to, passable) []Pos
       query.go      // spatial query helpers (adjacency, range checks)
       print.go      // debug ASCII rendering of the world
+
+    procedural/
+      world/
+        world.go          // WorldGenerationSpec, WorldGenerator, GeneratedWorld; Generate() entry point
+        cellularAutomata.go // CellularAutomataGenerate — random seed + CA smoothing passes
+        spaces.go         // Space, Neighbor; flood-fill detection, wall-distance transform, ConnectSpaces
 
     roll/
       roll.go       // Context, ExecuteD20(), RollResult; TypeAttack; SortedInitiative()
@@ -271,6 +278,11 @@ internal/
     snapshot.go       // Snapshot, ActorSnapshot, CombatSnapshot, ExplorationSnapshot, WorldSnapshot
 
   // planned: adapters/ (ui/view/, save/, net/)
+
+cmd/
+  spsq/          // main game binary
+  printworld/    // dev tool: generates and renders a world to the terminal with space colors and wall-distance digits
+  logtail/       // dev tool: tails trace log output
 ```
 
 ---
@@ -299,10 +311,11 @@ internal/
 - `progression` → `types`, `state`, `events`, `registry` (planned)
 - `controller` → `types`, `state`, `registry`, `intent`, `rules`, `targeting`, `trace` (read-only TurnCtx; no game import — avoids cycle)
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`, `controller`
+- `procedural/world` → `domain/world`, `types`, `rand`
 - `game` → domain/*, `trace`, `rand`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
 - `adapters` → `game`, domain (planned)
 - **Domain must never import adapters**
-- **Only `game` injects a concrete `rand.RNG` — domain packages never import `internal/rand` directly**
+- **Only `game` (and `procedural/*`) injects a concrete `rand.RNG` — core domain packages never import `internal/rand` directly**
 
 Cycles are a design failure.
 
