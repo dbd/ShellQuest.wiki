@@ -51,6 +51,14 @@ The feature registry (`Registry`) maps `types.FeatureKey` to a `Factory func(par
 
 The Barbarian's Rage. Implements `Activatable` and `OnRest`. `CanActivate` checks remaining uses. `Activate` (pure) returns an `ActivationResult` declaring an `IntentEffect{EffectType: EffectRaging, Duration: 1}` to be applied. `Use()` increments the used counter. `OnRest` resets the use count from the barbarian level table. Implements `types.Saveable` via `ToParams()`.
 
+### RecklessAttack
+
+The Barbarian's Reckless Attack. Implements `Activatable`. `Activate` (pure) returns an `ActivationResult` that applies the `EffectRecklessAttacking` effect. Once applied, the actor has advantage on melee attack rolls until the end of the turn — but all attacks against the actor also have advantage until their next turn. Implements `types.Saveable`.
+
+### UnarmoredDefense
+
+Implements `ModifyAC`. When the actor has no armor equipped, adds the Constitution modifier to AC. Used by both Barbarian and Monk. Implements `types.Saveable`.
+
 ---
 
 ## Effect Features (`effects/`)
@@ -58,6 +66,10 @@ The Barbarian's Rage. Implements `Activatable` and `OnRest`. `CanActivate` check
 ### Raging
 
 Spawned automatically when `EffectRaging` is applied (via `effect.FeatureTypeKeyForEffect`). Passive — no activation. Implements `ModifyIncomingDamage` (halves bludgeoning/piercing/slashing damage), `ModifyAttackDamage` (adds rage bonus scaled by class level), and `Dispel` (signals rage should end if the actor neither attacked nor was attacked this turn). Implements `types.Saveable`.
+
+### RecklessAttacking
+
+Spawned automatically when `EffectRecklessAttacking` is applied. Implements `BeforeRoll` — sets advantage on rolls of type `RollTypeAttack`. Active only for the duration of the effect.
 
 ---
 
@@ -79,7 +91,7 @@ Implements `AfterRoll`. When the raw roll is 1, calls `ctx.ShouldReroll("Lucky")
 
 ## What Is Missing
 
-- **Most class features** — only Rage is implemented; Second Wind, Action Surge, Reckless Attack, etc. are not.
+- **Most class features** — Second Wind, Action Surge, etc. are not implemented.
 - **Raging dispel wiring** — `Raging.Dispel()` exists but `OnTurnEnd` is not dispatched by the game server.
 - **Sneak Attack** — not started.
 
@@ -88,5 +100,4 @@ Implements `AfterRoll`. When the raw roll is 1, calls `ctx.ShouldReroll("Lucky")
 ## Next Steps
 
 - Wire `OnTurnEnd` dispatch in the game server so `Raging.Dispel()` is called.
-- Implement `Reckless Attack` (advantage on melee attacks, grants enemies advantage until next turn).
 - Implement `Second Wind` (bonus action heal).

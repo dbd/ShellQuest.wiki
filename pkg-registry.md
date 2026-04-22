@@ -21,7 +21,7 @@ The `feature.Registry` answers "how do I construct a `FeatureRaging` behavior in
 
 ## Registry Struct (`registry.go`)
 
-`Registry` holds sub-registries for each content type. `New()` constructs one and calls `RegisterAll()` on each sub-registry. Currently only `ClassRegistry` is implemented; planned sub-registries are SpellRegistry, ItemRegistry, FeatureRegistry, EffectRegistry, and SpeciesRegistry.
+`Registry` holds sub-registries for each content type. `New()` constructs one and calls `RegisterAll()` on each sub-registry. Currently `ClassRegistry` and `SpellRegistry` are implemented; `ItemRegistry`, `FeatureRegistry`, `EffectRegistry`, and `SpeciesRegistry` are planned.
 
 Controllers and the game server receive a `*Registry` for spec lookups.
 
@@ -33,9 +33,14 @@ Maps `types.ClassKey` to `specs.ClassSpec`. `RegisterAll()` loads all class spec
 
 ---
 
+## SpellRegistry (`spell_registry.go`)
+
+Maps `types.SpellKey` to `specs/spell.SpellSpec`. The struct and `Register`/`MustRegister`/`Lookup` methods are implemented and wired into `Registry.New()`. `RegisterAll()` is a stub — no spell specs are registered yet. Spell specs belong in `specs/spell/`.
+
+---
+
 ## Planned Registries
 
-- **SpellRegistry** — `SpellSpec` values keyed by `types.SpellKey`; needed before the spell resolver can look up spell parameters.
 - **ItemRegistry** — default `types.ItemTemplate` values keyed by `types.ItemKey`, unifying the separate `items.Registry`. The template is the starting default only — callers apply modifications before calling `NewItem()`.
 - **FeatureRegistry (spec side)** — `FeatureSpec` for standalone features not tied to a class (e.g., Feat: Great Weapon Master). Distinct from `feature.Registry` which holds behavior factories.
 - **EffectRegistry** — specs for conditions: duration defaults, saving throw types, descriptions.

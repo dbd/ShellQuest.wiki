@@ -16,6 +16,7 @@ The `types.Item` base interface (from `internal/domain/types`) requires `Instanc
 
 - **`Weapon`** — adds `Category()` (weapon category), `Range()` (normal/long), `ToHit()`, `BaseDamage()`, `RollDamage()` (returns `dice.Dice`), and `Tags()`.
 - **`Armor`** — adds `Category()` (armor category), `AC()`, `Strength()` (minimum STR requirement), `Stealth()` (disadvantage flag), and `Tags()`.
+- **`Shield`** — adds `AC()` bonus and `Tags()`. Shields are separate from armor; `Equipper` exposes `EquippedShield()` alongside `EquippedArmor()`.
 - **`Tool`** — adds `Ability()`, `DC()`, and `Crafts()`.
 - **`Equipable`** — adds `GrantedFeature()`, `SetGrantedFeature()`, `ClearGrantedFeature()` for equipment-spawned features.
 

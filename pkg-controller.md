@@ -4,13 +4,13 @@ Package: `internal/domain/controller`
 
 ## Purpose
 
-The controller package defines the per-actor decision interface. Each actor in the game has a controller that produces intents on demand. The game server calls the controller during that actor's turn to get what it wants to do next.
+The controller package defines the per-actor decision interface. Each actor in the game has a controller that produces intents on demand. The game server calls the controller during that actor's turn via `Act` (for normal actions) and `React` (for reaction windows).
 
 **Key constraint:** `controller` does NOT import `game`. The dependency is one-way: `game → controller`. This prevents circular imports and keeps the controller interface stable and independently testable.
 
 ### Why controller is in domain
 
-`controller` lives in `domain/` rather than alongside `game` because its interface carries **functional** dependencies: `Reroll` (and future mid-resolution decision methods) directly affect game outcomes. This is categorically different from `trace`, where removing every `Sink.Emit` call would not change game state. Functional dependencies must be explicit in the import graph.
+`controller` lives in `domain/` rather than alongside `game` because its interface carries **functional** dependencies: `Reroll` directly affects roll outcomes and therefore game state. This is categorically different from `trace`, where removing every `Sink.Emit` call would not change game state. Functional dependencies must be explicit in the import graph.
 
 ---
 
@@ -19,22 +19,50 @@ The controller package defines the per-actor decision interface. Each actor in t
 ```go
 type Controller interface {
     ID() types.ActorID
-    NextIntent(ctx ControllerCtx, turn TurnCtx) (intent.Intent, error)
+    Act(ctx ControllerCtx, turn TurnCtx) error
+    React(ctx ControllerCtx, turn TurnCtx, rctx hooks.ReactionCtx) error
     Reroll(reason string) bool
+    IsPlayer() bool
 }
 ```
 
-`NextIntent` is called repeatedly during an actor's turn until it returns `nil, nil` (pass/done) or the turn budget is exhausted. `Reroll` is called during dice resolution when a feature (e.g., Lucky) requests a decision from the controlling player or AI.
+`Act` is called during the actor's normal turn. `React` is called when a reaction window opens. Both AI and player controllers use the same interface and the same `ControllerCtx` callback route — there is no separate path for player input.
 
-`ControllerCtx` carries a `trace.Sink` for logging. `TurnCtx` carries the actor ID, a `*state.State` read-only view, and a `*registry.Registry` for spec lookups. Controllers must not mutate either.
+`Reroll` is called during dice resolution when a feature (e.g., Lucky) requests a decision from the controlling player or AI.
+
+`IsPlayer` distinguishes player-controlled actors for UI routing.
+
+---
+
+## ControllerCtx and TurnCtx
+
+```go
+type ControllerCtx struct {
+    Sink       trace.Sink
+    Emit       func(intent.Intent)   // deliver chosen intent to server
+    Done       func()                // signal this turn step is complete
+    NextIntent func() intent.Intent  // block until server delivers intent (player only)
+}
+
+type TurnCtx struct {
+    ActorID        types.ActorID
+    State          *state.State
+    Registry       *registry.Registry
+    LastTargeterID types.ActorID
+}
+```
+
+Controllers call `ctx.Emit(intent)` to deliver their chosen intent, then `ctx.Done()` to signal completion. Player controllers call `ctx.NextIntent()` to block until the server delivers an intent from the player input channel.
+
+`TurnCtx` is a read-only view. Controllers must not mutate state through it.
 
 ---
 
 ## PlayerController (`player.go`)
 
-`PlayerController.NextIntent` is a sentinel — it returns `nil, nil`. The game server reads from the `cmds` channel directly when it is the player's turn rather than calling `NextIntent`.
+`PlayerController.Act` calls `ctx.NextIntent()` to block until the server delivers an intent from the player input channel, then calls `ctx.Emit` and `ctx.Done`. `React` works identically.
 
-`Reroll` delegates to `RerollFunc`, a plain `func(string) bool` field wired by the server after construction. `NewServer` iterates controllers, finds `*PlayerController` instances, and sets `pc.RerollFunc = s.sendReroll`. `sendReroll` sends an `EventReroll` to the client and blocks on `s.intents` for an `IntentReroll` response. `PlayerController` itself never imports `game` types — the callback is injected externally.
+`Reroll` delegates to `RerollFunc`, a plain `func(string) bool` field wired by the server after construction. `NewServer` iterates controllers, finds `*PlayerController` instances, sets `pc.RerollFunc = s.sendReroll`. `sendReroll` pushes an `EventReroll` to the client and blocks on the player input channel for an `IntentReroll` response. `PlayerController` itself never imports `game` types — the callback is injected externally.
 
 ---
 
@@ -42,16 +70,20 @@ type Controller interface {
 
 `AIController.Reroll` always returns `true` — the AI always accepts rerolls.
 
-`NextIntent` uses a distance-based combat strategy:
-1. Call `world.ClosestActors` to get candidates sorted by Chebyshev distance, ties broken by ActorID — fully deterministic.
+`Act` calls `nextIntent` to decide what to do, then `ctx.Emit` + `ctx.Done`. If no intent is returned, the AI emits `IntentEndTurn`.
+
+`nextIntent` uses a distance-based combat strategy:
+1. Call `world.ClosestActors` to get candidates sorted by Chebyshev distance, ties broken by `ActorID` — fully deterministic.
 2. Walk candidates: skip dead actors; pick the first one where `targeting.FilterEnemies.Allows(rules.RelationBetween(actor, candidate))` is true.
-3. Gate on `rules.HasAction(actor) && rules.HasAttack(actor)` — return nil if either is exhausted.
-4. Check distance to target: if within melee range (`distance <= 1`), emit `IntentAttack`. Otherwise return nil.
+3. Gate on `rules.HasAction` and `rules.HasAttack` — return nil if either is exhausted.
+4. Check distance to target:
+   - Within melee range (`distance <= 1`) → emit `IntentAttack`.
+   - Within weapon normal range → emit `IntentAttack`.
+   - Within weapon long range → emit `IntentAttack{Disadvantage: true}`.
+   - Out of range and movement available → use `World.Path` to navigate one tile toward the target (`IntentMove`).
+   - No movement left → return nil (end turn).
 
-### Known Issues
-
-- **No movement** — the AI does not emit `IntentMove` to close distance; it passes immediately when no target is in range.
-- **No exploration behavior** — only acts in combat.
+`React` builds an `IntentReact` from the current positions and emits it via `ctx.Emit` + `ctx.Done`.
 
 ---
 
@@ -69,13 +101,14 @@ controller ↛ game
 
 ## What Is Missing
 
-- **AI movement** — AI should emit `IntentMove` to close distance when no target is in range.
 - **Exploration AI** — no wandering, patrolling, or area awareness.
-- **Reaction controller** — AI reaction is handled in `Server.collectReactions`, bypassing the controller interface.
+- **Ability activation** — the AI never uses activatable features (e.g., Rage).
+- **Reaction selection** — the AI reaction always emits the first available reaction; no scoring.
 
 ---
 
 ## Next Steps
 
-- Add `IntentMove` generation: if no target in range, find the nearest enemy and move one tile toward it.
-- Implement proper `PlayerController` blocking via a `chan intent.Intent` passed in at construction.
+- Implement exploration AI movement (wander toward nearest room center).
+- Add scoring to AI reaction selection (prefer negation over counter-attack when outnumbered).
+- Add Rage activation to the AI turn strategy.

@@ -10,7 +10,7 @@ The state package owns the authoritative in-memory representation of a game inst
 
 ## State Struct
 
-`State` holds the actor map, the feature behavior registry (factory for constructing feature instances by key), the `*world.World` (authoritative actor positions), and the injected `trace.Sink`. Constructed via `Factory.NewState(cfg)`.
+`State` holds the actor map, the feature behavior registry (factory for constructing feature instances by key), the `*world.World` (authoritative actor positions), a `WorldSpec types.WorldGenerationSpec` (the spec used to generate the world — stored so save/load can regenerate it deterministically from spec + seed), and the injected `trace.Sink`. Constructed via `Factory.NewState(cfg)`.
 
 ---
 

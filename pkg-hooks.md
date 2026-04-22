@@ -30,6 +30,8 @@ All hook interfaces embed a minimal `Feature` interface (requiring `ID() types.F
 
 **Combat:** `BeforeAttack`, `OnHit`, `BeforeDamage`, `AfterDamage`, `ModifyAttackingDamage`, `ModifyIncomingDamage`
 
+**AC modification:** `ModifyAC` — called by `rules.AC` to allow features (e.g., UnarmoredDefense, Shield of Faith) to override or adjust the computed AC. Receives an `*ArmorClassCtx` that the hook can mutate.
+
 **Other:** `OnKill`, `BeforeTarget`
 
 **Activation & dispel:** `Activatable` (see below), `Dispel`

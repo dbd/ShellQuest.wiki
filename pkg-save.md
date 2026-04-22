@@ -36,7 +36,7 @@ High-level helper that converts live state into a `SaveFile` and calls `Save`. I
 Rebuilds a `*state.State` from a loaded `SaveFile`:
 1. Restores all atomic ID counters so new IDs don't collide with loaded ones.
 2. Creates a fresh state via the factory.
-3. Replaces the world with one rebuilt from the DTO.
+3. Regenerates the world from `WorldSpecDTO` (spec + seed) using `pcg_world.WorldGenerator` — the world is never stored as tile data, only as a reproducible spec.
 4. Reconstructs each actor via the factory using the deserialized param maps.
 
 Returns the state and the raw `Game` params map for the caller to configure the server.
