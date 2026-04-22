@@ -184,7 +184,7 @@ cmd/
 - `specs/*` → `types`
 - `registry` → `specs/*`, `types`
 - `faction` → `types`
-- `rules` → `types`, `faction`, `targeting`, `items`
+- `rules` → `types`, `faction`, `targeting`, `items`, `specs/class`
 - `trace` → stdlib only
 - `targeting` → `types`
 - `hooks` → `types`, `targeting`, `intent`
@@ -225,6 +225,8 @@ Each `Actor` contains:
 - Progression (`ClassLevels`)
 - Resources (HP, spell slots, movement speed, action economy `TurnBudget`)
 - Inventory/equipment references
+- `knownSpells map[SpellKey]SpellSpec` — per-actor spell copies with `Prepared` state; reduces to `map[SpellKey]bool` on save
+- `concentrating SpellKey` — active concentration spell; zero value means none
 - `features feature.Manager` — active feature instances with pre-indexed hook caches
 - `effects effect.Manager` — active effect instances with lifecycle caches
 
@@ -363,6 +365,8 @@ Derived queries and calculations:
 Rules are read-only. Effects influence rule queries passively (e.g. Charmed effect causes `rules.AC` to return a modified value) without participating in hooks.
 
 `SavingThrowBonus(actor Stater, stat types.Stat) int` is the authoritative function for all saving throw modifier lookups. It accounts for stat modifier, proficiency bonus, and will later incorporate spell/feature modifiers without changing call sites. `Stater` requires `Stats()` and `ProficiencyBonus()`.
+
+`MaxSpellSlots(actor Classer) [10]int` computes the actor's maximum spell slots per level by summing effective caster levels across all classes (`FullCaster` = level, `HalfCaster` = ceil(level/2)) and indexing `types.SpellSlotTable`. It calls `classspec.Lookup` internally — no registry is passed in. Warlock pact magic slots are handled separately (not yet implemented).
 
 ### Action Economy
 
@@ -530,6 +534,10 @@ They do not execute logic.
 - `EffectSpec`
 - `SpeciesSpec`
 - `ClassSpec`
+
+### Static Lookup Pattern
+
+Spec packages that `rules` needs to query without a registry dependency expose a static `Lookup(key) (Spec, bool)` function implemented as a `switch` — no global variables, no registration calls. `classspec.Lookup` is the first example; when species are added, `speciesspec.Lookup` will follow the same pattern.
 
 ---
 
