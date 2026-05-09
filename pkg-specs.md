@@ -10,62 +10,127 @@ Specs do not execute logic. They are value types — loaded once at startup, reg
 
 ---
 
+## Global Registry
+
+`registry.GlobalRegistry` is the authoritative runtime registry, initialized by `registry.New()` at startup. It holds:
+
+- **`Classes *ClassRegistry`** — keyed by `types.ClassKey`; populated by `ClassRegistry.RegisterAll()`, which registers Barbarian, Fighter, and Wizard.
+- **`Spells *SpellRegistry`** — keyed by `types.SpellKey`; populated by `SpellRegistry.RegisterAll()`, which registers Fire Bolt, Magic Missile, Thunderwave, and Burning Hands.
+
+The spell resolver (`ResolveCastIntent`) looks up specs via `registry.GlobalRegistry.Spells.Get(key)` directly — no registry is passed through `Ctx`. Class specs are also looked up via `GlobalRegistry.Classes.Get(key)` to read the spellcasting profile during spell resolution.
+
+The item registry (`items.Registry`) is separate and constructed by the state factory. It is not part of `GlobalRegistry`.
+
+---
+
 ## internal/domain/specs/class
 
 ### ClassSpec (`spec.go`)
 
 ```go
-type LevelGrant struct {
-    Level      int
-    FeatureKey types.FeatureKey
-    // additional grant fields
+type ClassSpec struct {
+    Key                  types.ClassKey
+    Name                 string
+    HitDie               types.Die
+    PrimaryAbility       types.Stat
+    Resources            []types.ResourceKey
+    SpellcastingProfile  types.SpellcastingProfile
+    Grants               []LevelGrant
 }
 
-type ClassSpec struct {
-    Key     types.ClassKey
-    Name    string
-    HitDie  types.Die
-    Grants  []LevelGrant  // features granted at each level
-    // spellcasting profile, saving throw proficiencies, etc.
+type LevelGrant struct {
+    Level         int
+    GrantFeatures []types.FeatureKey
 }
 ```
 
-### Barbarian (`specs/class/barbarian.go`)
+`Resources` lists the resource pools the class uses (e.g. `ResourceSecondWind`). These are initialized on the actor when the class is added. `SpellcastingProfile` carries the spellcasting ability (`Ability`), source key (`Source`), and caster type (full/half), used by the spell resolver and `rules.MaxSpellSlots`.
 
-The Barbarian class spec is defined with levels 1–3 stubbed. Level 1 grants:
-- Rage (`FeatureRage`)
-- Unarmored Defense (planned — feature not yet implemented)
+### Barbarian
 
-Level 2 grants Reckless Attack (planned). Level 3 grants Primal Path choice (planned).
+Level 1: Rage, Unarmored Defense. Level 2: Reckless Attack. Level 3: Primal Path choice. Levels 4+ not yet defined.
 
-The spec is loaded by `ClassRegistry.RegisterAll()`.
+### Fighter
+
+Level 1: Fighting Style, Second Wind, Weapon Mastery. Level 2: Action Surge, Tactical Mind. Level 3: Fighter Subclass. Levels 4+ not yet defined. Resource: `ResourceSecondWind` (shared by both Second Wind activation and Tactical Mind's roll-reroll).
+
+### Wizard
+
+Level 1: spellcasting via `SpellSourceClassWizard` (full caster, Intelligence). Level-based feature grants not yet fully defined.
+
+---
+
+## internal/domain/specs/spell
+
+### SpellSpec (`spec.go`)
+
+```go
+type SpellSpec struct {
+    Level         int   // 0 = cantrip
+    Key           types.SpellKey
+    Name          string
+    Cost          types.ActionCost
+    DamageDice    dice.Dice
+    BaseDamage    int
+    DamageType    types.DamageType
+    Effect        types.EffectType
+    Move          *SpellMove
+    Concentration bool
+    Duration      types.Duration
+    SavingThrow   *types.SavingThrow
+    AttackRoll    bool
+    DirectDamage  bool
+    Healing       bool
+    School        types.SpellSchool
+    Tags          types.Tags
+    Scaling       types.Scaling
+    TargetingSpec targeting.TargetSpec
+    ExcludeCaster bool
+}
+```
+
+The flags (`AttackRoll`, `DirectDamage`, `Healing`, `Effect`, `Move`) are not mutually exclusive — `ResolveCastIntent` checks each independently, enabling spells that both attack and apply an effect.
+
+`Scaling` carries per-slot-level damage dice and target-count overrides for upcast spells.
+
+### Implemented Spells
+
+| Spell | Level | Mechanism |
+|-------|-------|-----------|
+| Fire Bolt | 0 (cantrip) | `AttackRoll: true`, Fire damage, single target |
+| Magic Missile | 1 | `DirectDamage: true` (auto-hit), Force, 3 targets at level 1, scales with slot |
+| Burning Hands | 1 | `DirectDamage: true`, Dex save, Fire, cone area |
+| Thunderwave | 1 | `DirectDamage: true` + `Move: true`, Con save, Thunder, cube area, pushes targets |
+
+---
+
+## Static Lookup Pattern
+
+Some packages (`rules`) need to query class specs without accepting a registry argument. These expose a static `Lookup(key) (Spec, bool)` function implemented as a `switch` — no global variables, no registration calls. `classspec.Lookup` is the first example. New content types that `rules` needs at query time should follow the same pattern.
 
 ---
 
 ## Planned Spec Packages
 
-| Package | Status | Planned content |
-|---------|--------|----------------|
-| `specs/spell/` | Empty | Spell specs (damage, range, components, save type) |
-| `specs/feature/` | Empty | Standalone feature specs not attached to a class |
-| `specs/species/` | Empty | Species specs (Darkvision range, traits, movement) |
-| `specs/effect/` | Empty | Condition specs (duration defaults, save types, descriptions) |
+| Package | Status |
+|---------|--------|
+| `specs/features/` | Empty — for standalone features (feats) not tied to a class |
+| `specs/species/` | Empty — for species specs (Darkvision, traits, movement) |
 
 ---
 
 ## What Is Missing
 
-- **Spell specs** — `specs/spell/` is empty; needed before the spell resolver can be implemented.
-- **Species specs** — `specs/species/` is empty.
-- **Feature specs** — for standalone features (feats) not tied to a class.
-- **Effect specs** — condition metadata currently lives only in `types.EffectType` enum.
 - **Barbarian spec completion** — levels 4–20 are not defined.
-- **Other class specs** — only Barbarian has a spec; Fighter, Wizard, Rogue, etc. are not defined.
+- **Fighter and Wizard spec completion** — levels 4+ not defined.
+- **Species specs** — `specs/species/` is empty; no Human, Elf, Halfling specs.
+- **Feature specs** — for feats not tied to a class.
+- **Effect specs** — condition metadata (duration defaults, save types) currently lives only in `types.EffectType`.
 
 ---
 
 ## Next Steps
 
-- Define spell specs in `specs/spell/` for Fire Bolt and Magic Missile.
 - Complete Barbarian spec through level 5 (Extra Attack, Fast Movement).
-- Add `SpeciesSpec` with Human and Elf as the first two species.
+- Add `SpeciesSpec` with Halfling (Lucky feat) and Human as the first two.
+- Add more spell specs: Charm Person, Sleep, Shield (reaction).

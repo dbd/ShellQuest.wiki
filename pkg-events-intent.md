@@ -25,19 +25,28 @@ A resolver call can do both: return `[]events.Event` and log to `Sink`. These ar
 
 All events implement `Event` (a single `EventKind() string` method). The kind string is for logging; reducers use type switches.
 
-**Combat:** `Attack` (emitted on hit AND miss — the reducer is a no-op on miss, but the event opens reaction windows like Shield), `DealDamage`, `HitPointsChanged`, `ActorDied`.
+**Combat:**
+- `Attack` — emitted on hit AND miss; reducer is a no-op on miss, but opens reaction windows (e.g. Shield).
+- `DealDamage` — damage applied after a hit or effect; reducer adjusts HP and may emit `ActorDied`.
+- `HealDamage` — HP restored to an actor; reducer adjusts HP.
+- `HitPointsChanged` — net HP delta and resulting total after damage or healing.
+- `ActorDied` — actor's HP reached zero.
+- `Targeted` — an actor was targeted by an attack or spell; used to update `LastTargeterID`.
+- `SavingThrow` — records a saving throw outcome (stat, DC, roll, total, success).
 
-**Effects:** `ApplyEffect`, `ExpireEffect`, `TickEffects` (emitted at end of turn to drive `effect.Manager.Tick()`).
+**Effects:** `ApplyEffect`, `ExpireEffect`, `TickEffects` (end-of-turn signal that drives `effect.Manager.Tick()`).
 
 **Features:** `GrantFeature`, `RemoveFeature`, `ActivateFeature`.
 
+**Spells:** `SpellCast` (actor, spell key, slot level), `SpellSlotUsed` (actor, spell key, slot level; emitted even for cantrips with `SlotLevel=0` for future tracking).
+
 **Items:** `EquipItem`, `UnequipItem`, `DisposeItem`, `GrantItem`.
 
-**Turn:** `TurnStarted`, `TurnEnded`, `TurnBudgetSpent` (carries the `ActionCost` and optional distance).
+**Turn:** `TurnStarted`, `TurnEnded`, `TurnBudgetSpent` (carries `ActionCost` and optional distance).
 
-**Reactions:** `Negate` (emitted when a reaction cancels an action, e.g., Shield).
+**Reactions:** `Negate` — emitted when a reaction cancels an action (e.g. Shield).
 
-**Move:** `Move` (carries from-pos and to-pos; position lives on the world, not the actor).
+**Move:** `Move` — carries from-pos and to-pos; position lives on the world, not the actor.
 
 ---
 
@@ -47,26 +56,28 @@ All intents implement `Intent` (a single `Name() string` method for logging).
 
 **Routed through `game.Route()`:**
 - `IntentAttack` — attacker, defender, optional disadvantage flag, optional cost override.
+- `IntentCast` — caster ID, spell key, class key, slot level, target IDs, optional area position.
 - `IntentActivate` — actor ID + feature instance ID to activate.
 - `IntentMove` — actor ID + target position.
 - `IntentEquip` — actor ID + item instance ID.
-- `IntentReact` — all IDs and positions needed for reaction resolution plus trigger type and chosen feature.
-- `IntentEndTurn` — closes the turn, emits `TurnEnded` + `TickEffects`.
+- `IntentUnequip` — actor ID + item instance ID.
+- `IntentReact` — all IDs and positions needed for reaction resolution, trigger type, and chosen feature.
+- `IntentEndTurn` — closes the turn; emits `TurnEnded` + `TickEffects`.
 - `IntentReroll` — player's response to an `EventReroll` prompt; carries `Accepted bool`.
 
 **Used internally by resolvers (not routed directly):**
-`IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant` — returned in `ActivationResult` / `ReactionResult` and converted to domain events by the resolver.
+`IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentHeal` — returned in `ActivationResult` / `ReactionResult` and converted to domain events by the resolver.
 
 ---
 
 ## What Is Missing
 
-- **Spell intents** — no `IntentCast`; the spell resolver is not yet started.
-- **More combat events** — no `SavingThrow`, `ConcentrationCheck`, or death save events yet.
+- More combat events — no death save events yet.
+- `ConcentrationCheck` event — concentration-breaking hits currently dispatch directly to the feature's `ConcentrationCheck` hook rather than emitting a domain event.
 
 ---
 
 ## Next Steps
 
-- Add `IntentCast` when `resolve_spell.go` is implemented.
-- Add `SavingThrow` event for spells and effects that call for saves.
+- Add death save events and mechanics.
+- Add a `ConcentrationCheck` domain event to make concentration breaks event-sourced.

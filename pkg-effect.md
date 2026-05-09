@@ -9,7 +9,7 @@ The effect package manages the lifecycle of conditions applied to actors: tracki
 **Key invariants:**
 - Effects never implement hook interfaces — features spawned by effects do.
 - `Tick()` does not emit events — it returns expired effects and the caller produces events.
-- Features spawned by an effect are linked by `EffectSrcID` — expiry removes them.
+- Features spawned by an effect are linked by `EffectSrcID` — expiry removes them automatically.
 
 ---
 
@@ -20,66 +20,67 @@ ApplyEffect event
   → reduceApplyEffect
     → Manager.Add(effect)
     → FeatureTypeKeyForEffect(type) → spawn behavior feature via registry
-    → Manager (feature) .Add(feature)
+    → feature.Manager.Add(feature)
 
 Each turn (via TickEffects domain event, emitted by ResolveEndTurnIntent):
   → reduceTickEffects
     → actor.tickEffects()
-      → Manager (effect) .Tick() → returns []types.Effect (expired copies)
+      → effect.Manager.Tick() → returns []types.Effect (expired copies)
     → for each expired effect:
         → RemoveFeature where EffectSrcID matches (if FeatureInstanceID is set)
         → Remove effect directly
 ```
 
-Expiry is handled inline in the `reduceTickEffects` reducer — no separate `ExpireEffect` events are emitted for the tick path.
+Expiry is handled inline in `reduceTickEffects` — no separate `ExpireEffect` events are emitted for the tick path.
 
 ---
 
 ## Manager (`manager.go`)
 
-The effect manager maintains the `All []*types.Effect` slice and exposes query and mutation methods. Key operations:
+The effect manager maintains the `All []*types.Effect` slice and exposes query and mutation methods:
 
-- **Add** — appends an effect pointer; effects with `Concentration: true` first call `RemoveConcentration()`.
+- **Add** — appends an effect pointer; concentration effects first call `RemoveConcentration()`.
 - **Remove / RemoveByFeatureSource / RemoveByActorSource / RemoveConcentration** — various removal variants; all return the count removed.
-- **Has / Get / GetAll** — query by `EffectType`; `Get` and `GetAll` return pointers into the slice.
-- **Tick** — decrements duration on each effect; returns value copies of those that expired and removes them from the slice.
-- **Extend** — increases duration for all effects of a given type by a fixed amount.
+- **Has / Get / GetAll** — query by `EffectType`.
+- **Tick** — decrements duration on each effect; returns value copies of expired effects and removes them from the slice.
+- **Extend** — increases duration for all effects of a given type.
 - **IsConcentrating** — true if any effect has the concentration flag.
 
 ---
 
 ## FeatureTypeKeyForEffect (`feature.go`)
 
-`FeatureTypeKeyForEffect(t types.EffectType) (types.FeatureKey, bool)` is the authoritative mapping from an effect type to the behavior feature key it spawns. The reducer calls this after adding an effect to determine whether a feature needs to be created.
+`FeatureTypeKeyForEffect(t types.EffectType) (types.FeatureKey, bool)` is the authoritative mapping from an effect type to the behavior feature key it spawns. The reducer calls this after adding an effect.
 
 Current mappings:
-- `types.EffectRaging` → `types.FeatureRaging`
+- `EffectRaging` → `FeatureRaging` — grants damage bonus and bludgeoning/piercing/slashing resistance
+- `EffectRecklessAttacking` → `FeatureRecklessAttacking` — sets advantage on the actor's attack rolls
+- `EffectConcentrating` → `FeatureConcentrating` — handles Constitution saving throws when the concentrating actor takes damage
 
-All other effect types have no feature mapping — they apply the condition data but spawn no behavior feature.
+All other effect types have no feature mapping — they apply condition data but spawn no behavior feature.
 
 ---
 
 ## Effects Never Implement Hook Interfaces
 
-The `types.Effect` struct is a plain value type with no hook methods. Behavioral modifications come from features spawned in response to effects — the feature implements the hook, the effect tracks duration and owns the spawn/despawn lifecycle. The two are connected only by `FeatureTypeKeyForEffect` and the `EffectSrcID` field on feature instances.
+`types.Effect` is a plain value type with no hook methods. Behavioral modifications come exclusively from features spawned in response to effects. The two are connected only by `FeatureTypeKeyForEffect` and the `EffectSrcID` field on the spawned feature instance. Cross-referencing is done entirely by ID — never by holding references to objects.
 
 ---
 
 ## Effects Influencing Rules Passively
 
-Some effects influence rules-level queries without going through hooks. For example, the `rules` package queries `actor.HasEffect(t)` directly for condition checks like Restrained, Prone, or Charmed — these are condition checks, not hook dispatches.
+Some effects influence rules-level queries without going through hooks. The `rules` package queries `actor.HasEffect(t)` directly for condition checks like Restrained, Prone, or Charmed — these are condition checks, not hook dispatches.
 
 ---
 
 ## What Is Missing
 
 - **Most condition behaviors** — Charmed, Poisoned, Frightened, Restrained, etc. have no `FeatureTypeKeyForEffect` mapping and no corresponding feature implementations.
-- **Concentration check** — no saving throw triggered when a concentrating actor takes damage.
+- **Concentration check** — `FeatureConcentrating` implements `ConcentrationCheck`, but the game loop does not yet call it when a concentrating actor takes damage.
 
 ---
 
 ## Next Steps
 
-- Implement `FeatureTypeKeyForEffect` mappings for conditions like Charmed and Poisoned.
-- Implement the corresponding passive features for those conditions.
-- Add concentration check (Constitution saving throw) when a concentrating actor takes damage.
+- Add `FeatureTypeKeyForEffect` mappings for conditions like Charmed and Poisoned.
+- Wire concentration check dispatch in the damage pipeline.

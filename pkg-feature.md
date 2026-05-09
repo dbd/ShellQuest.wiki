@@ -4,7 +4,7 @@ Package: `internal/domain/feature` (including `class/`, `effects/`, and `species
 
 ## Purpose
 
-Features implement all behavioral modifications — damage bonuses, AC modifiers, activated abilities, reactions. They are the concrete hook implementations. Features are never applied directly; they are spawned by reducers in response to events (`GrantFeature`, `ApplyEffect`).
+Features implement all behavioral modifications: damage bonuses, AC modifiers, activated abilities, reactions, roll manipulation. They are the concrete hook implementations. Features are never applied directly; they are spawned by reducers in response to events (`GrantFeature`, `ApplyEffect`).
 
 **Key invariants:**
 - Features implement hook interfaces from `internal/domain/hooks`.
@@ -25,7 +25,7 @@ type Feature interface {
 }
 ```
 
-`Priority()` determines dispatch order when multiple features implement the same hook (higher runs first). Hook interfaces are additional — a feature implements whichever hooks apply to it.
+`Priority()` determines dispatch order when multiple features implement the same hook (higher runs first). Hook interfaces are additive — a feature implements whichever it needs.
 
 ---
 
@@ -39,65 +39,96 @@ Key methods beyond the hook accessors: `Has(id)` by instance ID, `HasType(key)` 
 
 ## Registry
 
-The feature registry (`Registry`) maps `types.FeatureKey` to a `Factory func(params map[string]any, ctx Ctx) (Feature, error)`. Factories are responsible for generating their own instance ID. `NewWithParams(key, params, ctx)` creates a feature instance from a key and optional params map — used by reducers to spawn features without knowing concrete types.
+The feature registry (`Registry`) maps `types.FeatureKey` to a `Factory func(params map[string]any, ctx Ctx) (Feature, error)`. `NewWithParams(key, params, ctx)` creates a feature instance from a key and optional params map — used by reducers to spawn features without knowing concrete types.
 
-`feature.RegisterAll`, `class.RegisterAll`, `effects.RegisterAll`, and `species.RegisterAll` each register their factories into a shared registry, called by `state_factory.go` during startup.
-
----
-
-## Class Features (`class/`)
-
-### Rage
-
-The Barbarian's Rage. Implements `Activatable` and `OnRest`. `CanActivate` checks remaining uses. `Activate` (pure) returns an `ActivationResult` declaring an `IntentEffect{EffectType: EffectRaging, Duration: 1}` to be applied. `Use()` increments the used counter. `OnRest` resets the use count from the barbarian level table. Implements `types.Saveable` via `ToParams()`.
-
-### RecklessAttack
-
-The Barbarian's Reckless Attack. Implements `Activatable`. `Activate` (pure) returns an `ActivationResult` that applies the `EffectRecklessAttacking` effect. Once applied, the actor has advantage on melee attack rolls until the end of the turn — but all attacks against the actor also have advantage until their next turn. Implements `types.Saveable`.
-
-### UnarmoredDefense
-
-Implements `ModifyAC`. When the actor has no armor equipped, adds the Constitution modifier to AC. Used by both Barbarian and Monk. Implements `types.Saveable`.
+`feature.RegisterAll`, `class.RegisterAll`, `effects.RegisterAll`, and `species.RegisterAll` each register their factories during startup.
 
 ---
 
-## Effect Features (`effects/`)
+## Hook Categories and Dispatch Points
 
-### Raging
+Features implement one or more of the following hook interfaces. The manager pre-indexes all features by interface so resolvers access the correct slice directly.
 
-Spawned automatically when `EffectRaging` is applied (via `effect.FeatureTypeKeyForEffect`). Passive — no activation. Implements `ModifyIncomingDamage` (halves bludgeoning/piercing/slashing damage), `ModifyAttackDamage` (adds rage bonus scaled by class level), and `Dispel` (signals rage should end if the actor neither attacked nor was attacked this turn). Implements `types.Saveable`.
+### Combat Hooks — dispatched from `resolve/utils.go`
 
-### RecklessAttacking
+**`BeforeAttack`** — dispatched before the attack roll via `executeBeforeAttack`. Can set advantage/disadvantage or cancel the attack. Example: RecklessAttack sets advantage on the attacker.
 
-Spawned automatically when `EffectRecklessAttacking` is applied. Implements `BeforeRoll` — sets advantage on rolls of type `RollTypeAttack`. Active only for the duration of the effect.
+**`ModifyAC`** — dispatched from `rollAttack` before the AC is computed. Receives `*ArmorClassCtx` to mutate. Example: UnarmoredDefense adds the CON modifier when no armor is equipped.
+
+**`OnHit`** — dispatched via `executeOnHit` when the attack lands. Can add damage riders. Example: Sneak Attack would add dice here.
+
+**`BeforeDamage`** — dispatched via `executeBeforeDamage` before damage is rolled.
+
+**`ModifyAttackingDamage` / `ModifyIncomingDamage`** — dispatched via `executeModifyDamage`. `ModifyAttackingDamage` on the attacker (e.g. Rage bonus damage); `ModifyIncomingDamage` on the defender (e.g. resistance — never a central list, always declared here by the feature).
+
+**`AfterDamage`** — dispatched via `executeAfterDamage` after final damage is calculated.
+
+**`ConcentrationCheck`** — dispatched from `rollDamage` via `target.ConcentrationHook()` when the target is concentrating. The feature sets the Constitution save modifier on `*ConcentrationCheckCtx`. If the check fails, `rollDamage` appends an `ExpireEffect` event.
+
+### Roll Hooks — dispatched via `newRollContext` in `resolve/utils.go`
+
+**`BeforeRoll` / `ModifyRoll` / `AfterRoll`** — collected during `newRollContext` by iterating each actor's hook caches and calling the hook method with a `*hooks.RollContext`. The returned `roll.BeforeRoll`, `roll.ModifyRoll`, `roll.AfterRoll` function values are appended to `roll.Context.BeforeHooks`, `ModifyHooks`, `AfterHooks`. `RollD20()` invokes them in order within the roll itself.
+
+`hooks.RollContext` carries:
+- `RollCtx *roll.Context` — the in-progress roll; features call `rctx.SetAdvantage()`, `rctx.AddFlatBonus()`, `rctx.Reroll()`, etc.
+- `Actor hooks.RollActor` — identity, class level, resource access.
+- `Prompter types.Prompter` — the actor's controller, injected via `ctx.ControllerLookup`. Used to ask the controller a yes/no question before consuming a limited resource on a reroll.
+
+The `RerolledTrigger` string on `roll.Context` prevents a feature from prompting twice on the same roll — check it equals your feature key before prompting.
+
+### Turn Hooks — dispatched from `ResolveEndTurnIntent`
+
+**`OnTurnEnd`** — dispatched via `actor.OnTurnEndHooks()` in `ResolveEndTurnIntent`. Example: Raging's dispel check fires here.
+
+**`Dispel`** — dispatched via `actor.DispelHooks()` in `ResolveEndTurnIntent`. Returns a `DispelResult`; if `FeatureInstanceID` is set, the resolver appends an `ExpireEffect` event.
+
+**`ModifyTurnBudget`** — dispatched when computing available actions. Can grant extra actions.
+
+### Activation — dispatched from `ResolveActivateIntent`
+
+**`Activatable`** — four methods:
+- `ActivationSpec(actor)` — display metadata for UI/AI; no side effects.
+- `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively.
+- `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen.
+- `Use(ctx *UseCtx)` — called by the reducer after the `ActivateFeature` event to spend the use.
+
+`ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `Cost`, `Cancel`.
+
+### Class Resources
+
+Features that have limited daily uses share a resource model via `types.Resource` (`{Uses, Used}`) stored on the actor by `types.ResourceKey`. `Use()` increments `Used`; `OnRest` resets from a class-level table. Multiple features can share one pool. Example: `SecondWind` activation and `TacticalMind`'s `AfterRoll` reroll both draw from `ResourceSecondWind`.
+
+### Reactions — dispatched from `ResolveReactIntent`
+
+**`Reaction`** — two methods:
+- `ReactionSpec()` — trigger type and display metadata.
+- `React(ctx)` — returns `ReactionResult`.
+
+`ReactionResult` fields: `Negate` (e.g. Shield), `AttackIntent` (e.g. Opportunity Attack), effect/damage intents. `Cancel: true` skips the reaction.
 
 ---
 
-## Base Features (`feature/`)
+## Effect-Spawned Features
 
-### OpportunityAttack
+When an effect is applied, the reducer consults `effect.FeatureTypeKeyForEffect` and spawns the corresponding feature via the registry. The feature's `EffectSrcID` links it to its parent effect — when the effect expires, the feature is removed automatically.
 
-Implements `Reaction` with trigger `TriggerAfterMove`. When an enemy leaves the actor's threatened area, `React` returns a `ReactionResult` with an `IntentAttack` at `CostReaction`. Registered in `feature.RegisterAll`. Implements `types.Saveable`.
-
----
-
-## Species Features (`species/`)
-
-### Lucky
-
-Implements `AfterRoll`. When the raw roll is 1, calls `ctx.ShouldReroll("Lucky")` to ask the controller whether to accept a reroll. If yes, triggers `ctx.RollCtx.Reroll()`. Registered in `species.RegisterAll`.
+Effect-spawned features implement the same hook interfaces as any other feature. The distinction is provenance, not capability. Example: `EffectRaging → FeatureRaging`; the Raging feature implements `ModifyIncomingDamage` (resistance) and `ModifyAttackingDamage` (rage damage bonus).
 
 ---
 
 ## What Is Missing
 
-- **Most class features** — Second Wind, Action Surge, etc. are not implemented.
-- **Raging dispel wiring** — `Raging.Dispel()` exists but `OnTurnEnd` is not dispatched by the game server.
-- **Sneak Attack** — not started.
+- **`OnTurnStart`** — the interface, manager cache, and `actor.OnTurnStartHooks()` all exist but nothing dispatches them; `reduceTurnStarted` does not call them.
+- **`BeforeAction` / `AfterAction`** — defined in interfaces and cached by the manager but dispatched nowhere.
+- **`OnRest`** — several features implement it (Rage, Second Wind, Action Surge reset uses here) but no rest intent or game-loop trigger exists yet.
+- **`OnKill`** — defined and cached but not dispatched after `ActorDied`.
+- **Most condition features** — Charmed, Frightened, Poisoned, Restrained, etc. have no `FeatureTypeKeyForEffect` mapping and no feature implementations.
 
 ---
 
 ## Next Steps
 
-- Wire `OnTurnEnd` dispatch in the game server so `Raging.Dispel()` is called.
-- Implement `Second Wind` (bonus action heal).
+- Add a rest intent and dispatch `OnRest` hooks.
+- Dispatch `OnTurnStart` hooks from `reduceTurnStarted` or a new `ResolveStartTurnIntent`.
+- Wire `OnKill` dispatch after `ActorDied` reduction.
+- Add condition features for Charmed, Poisoned, Frightened, Restrained.

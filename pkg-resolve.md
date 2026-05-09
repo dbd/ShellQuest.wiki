@@ -12,18 +12,19 @@ The roll package provides d20 resolution primitives and initiative sorting, shar
 
 ## Resolve Context (`resolve.go`)
 
-`Ctx` is the dependency bundle passed to every resolver function. It carries an injected `RNG` (satisfied by `internal/rand.RNG`), a `trace.Sink` for debug logging, and five lookup functions: `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup` (each returning a typed interface), and `ActorPosLookup` (backed by `world.World.PosOf`).
+`Ctx` is the dependency bundle passed to every resolver function. It carries an injected `RNG` (satisfied by `internal/rand.RNG`), a `trace.Sink` for debug logging, a `*world.World` for spatial queries, and lookup functions: `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `CasterLookup` (each returning a typed interface), and `ActorPosLookup`.
 
 ### Resolve Interfaces
 
 The resolve package defines its own minimal actor interfaces to avoid depending on `*state.Actor` directly:
 
-- **`Combatant`** — extends `types.Combatant` with hook accessors (`BeforeAttackHooks`, `OnHitHooks`, `BeforeDamageHooks`, `ModifyAttackingDamageHooks`, `ModifyIncomingDamageHooks`, `AfterDamageHooks`), equipment/inventory queries, and `rules.Equipper`. Used by attack and damage resolution.
+- **`Combatant`** — extends `types.Combatant` with hook accessors, equipment/inventory queries, and `rules.Equipper`. Used by attack and damage resolution.
 - **`Activator`** — extends `types.Progressor` with `ActivatablesHooks()`. Used by feature activation.
 - **`Hoarder`** — extends `types.ActorIdentity` with `Equipment()` and `Inventory()`. Used for equip/inventory queries.
 - **`Reactor`** — extends `types.ActorIdentity` with `ReactionHooks()`, `HasEffect()`, and `TurnBudget()`. Used by reaction resolution.
+- **`Caster`** — extends `types.Progressor` with spellcasting queries (`SpellClass`, `PreparedSpells`, `SpellSlotsRemaining`). Used by spell resolution.
 
-All four are satisfied by `*state.Actor` and by `testutil.Actor`.
+All are satisfied by `*state.Actor` and by `testutil.Actor`.
 
 ---
 
@@ -33,38 +34,60 @@ Full pipeline for a melee or ranged weapon attack:
 
 1. Actor lookup — resolve attacker and defender via `CombatantLookup`.
 2. `BeforeAttack` hooks — dispatch to attacker's hooks; each may set advantage, etc.
-3. d20 roll — `roll.Context.RollD20()` with a context built from the intent.
+3. d20 roll — `roll.Context.RollD20()`.
 4. AC comparison — compare roll to defender's AC via `rules.AC(defender)`.
 5. `OnHit` hooks — if hit, dispatch to attacker's hooks.
 6. Damage phase — roll weapon damage dice if hit; dispatch `BeforeDamageHooks`, `ModifyAttackingDamageHooks`.
 7. `ModifyIncomingDamageHooks` — dispatch to defender.
-8. Event construction — returns `events.Attack` (emitted regardless of hit/miss), `events.TurnBudgetSpent` (action + attack costs), and `events.DealDamage` (only if hit).
+8. Event construction — returns `events.Attack` (regardless of hit/miss), `events.TurnBudgetSpent`, and `events.DealDamage` (only if hit).
 
-**Default cost:** If `IntentAttack.Cost` is zero (the `ActionCost` zero-value sentinel), the resolver defaults to `CostAction`. This allows simple attack intents without specifying cost.
+**Default cost:** If `IntentAttack.Cost` is zero, the resolver defaults to `CostAction`.
+
+---
+
+## ResolveCastIntent (`spell.go`)
+
+Full pipeline for casting a spell:
+
+1. Look up caster via `CasterLookup`.
+2. Look up `SpellSpec` from `registry.GlobalRegistry.Spells`.
+3. Validate action economy (action, bonus action, or reaction cost).
+4. Validate spell is known by the requested class and prepared.
+5. Validate slot availability (slot-level > 0).
+6. Validate target count and uniqueness constraints from `TargetingSpec`.
+7. Emit base events: `TurnBudgetSpent`, `SpellCast`, `SpellSlotUsed`.
+8. For area spells, resolve targets via `world.ActorsInArea`.
+9. For each target: emit `Targeted`, run saving throw if `spec.SavingThrow != nil` (emits `SavingThrow`), then dispatch to `handleSpellAttackRoll` or `handleDirectDamage` or `handleMove` per the spec flags.
+
+**`SpellSpec` flags** drive what handlers run: `AttackRoll`, `DirectDamage`, `Healing`, `Effect`, `Move`. Multiple flags can be true simultaneously.
+
+**Stubs:** `Healing` and `Effect` dispatch paths are present but not yet implemented.
 
 ---
 
 ## ResolveActivateIntent (`activate.go`)
 
-Pipeline for activating a feature (e.g., Rage):
+Pipeline for activating a feature (e.g. Rage, Second Wind):
 
 1. Actor lookup via `ActivatorLookup`.
 2. Find `Activatable` by `FeatureInstanceID` in actor's `ActivatablesHooks()` cache.
 3. Call `CanActivate(ctx)` — if error, return error with no events.
 4. Call `Activate(ctx)` — pure; returns `ActivationResult`.
-5. Build events: `TurnBudgetSpent`, `ActivateFeature`, and `ApplyEffect` for each effect in the result.
+5. Build events: `TurnBudgetSpent`, `ActivateFeature`, `ApplyEffect` for each effect, `HealDamage` for each heal, etc.
 
 ---
 
 ## ResolveMoveIntent (`move.go`)
 
-Validates that the target position is in `types.Adjacent8(currentPos)`, then emits `TurnBudgetSpent{CostMovement}` and `Move{FromPos, TargetPos}`. Diagonal movement costs 1 tile (Chebyshev distance).
+Validates that the target position is adjacent (Chebyshev distance ≤ 1), then emits `TurnBudgetSpent{CostMovement}` and `Move{FromPos, TargetPos}`.
 
 ---
 
-## ResolveEquipIntent (`item.go`)
+## ResolveEquipIntent / ResolveUnequipIntent (`item.go`)
 
-Looks up the actor via `HoarderLookup`, validates the item is in inventory, unequips the current weapon or armor if one is already equipped, then emits `EquipItem`.
+`ResolveEquipIntent` looks up the actor via `HoarderLookup`, validates the item is in inventory, unequips the current weapon or armor if one is already equipped, then emits `EquipItem`.
+
+`ResolveUnequipIntent` validates the item is currently equipped, then emits `UnequipItem`.
 
 ---
 
@@ -75,64 +98,58 @@ Dispatches reaction hooks for the reacting actor:
 1. Look up reactor and attacker; look up both positions.
 2. Build `hooks.ReactionCtx` and `rules.ReactionCtx` (trigger, positions).
 3. For each reaction hook: call `React`, check `rules.CanReact`.
-   - If `res.Negate`: emit `events.Negate` + `TurnBudgetSpent{CostReaction}` and return immediately.
+   - If `res.Negate`: emit `events.Negate` + `TurnBudgetSpent{CostReaction}` and return.
    - For each `IntentAttack` in `res.AttackIntent`: call `ResolveAttackIntent` with `Cost = CostReaction`.
-
-The upstream collection of eligible reactors (which actors can react to which trigger) is handled by `Server.collectReactions`, not by this resolver.
 
 ---
 
 ## ResolveEndTurnIntent (`turn.go`)
 
-The simplest resolver — emits `events.TurnEnded` and `events.TickEffects`. No lookups or dice rolls needed. `TickEffects` drives `reduceTickEffects` which advances effect durations and removes expired effects.
+Emits `events.TurnEnded` and `events.TickEffects`. No lookups or dice rolls.
 
 ---
 
 ## roll Package (`roll/roll.go`)
 
-`roll.Context` carries all state for a single d20 roll: type, advantage/disadvantage flags, stat modifier, flat bonus, bonus dice, raw roll, total, and result fields. `RollD20()` is a method on `Context` that writes results back in-place — there is no separate result struct.
+`roll.Context` carries all state for a single d20 roll: type, `RollerID`, advantage/disadvantage flags, stat modifier, flat bonus, bonus dice, DC, raw roll, total, `Success`, `Rerolled`, `RerolledTrigger`. `RollD20()` writes results back in-place.
 
-`NewContext(rollType, rng)` constructs a context. Mutation helpers (`SetAdvantage`, `SetDisadvantage`, `AddFlatBonus`, `Reroll`, `IsCancelled`) are called by hooks. `Context` does not carry an actor reference.
+`roll.BeforeRoll`, `roll.ModifyRoll`, `roll.AfterRoll` are **function types** (`func(ctx *Context)`). Features return these from their hook methods; the resolver collects and invokes them against the roll context.
 
-Reroll support goes through `hooks.RollCtx.ShouldReroll` (a callback injected by the resolver) rather than a `Decider` interface. There is no `AutoDecider`.
-
-`SortedInititiave` (note the typo) rolls initiative for a list of actors and returns IDs sorted descending — used by `game.StartCombat`.
+`SortedInititiave` (note: the function name has a typo) rolls initiative for a list of actors and returns IDs sorted descending — used by `game.StartCombat`.
 
 ---
 
 ## Authoritative Pipeline Stages
 
-The README documents a 12-step attack pipeline. The current implementation covers approximately steps 1–8. The missing steps are:
+The attack pipeline as implemented in `rollAttack` + `rollDamage` (both in `utils.go`):
 
 | Step | Description | Status |
 |------|-------------|--------|
-| 1 | BeforeAttack hooks | Done |
-| 2 | BeforeRoll hooks | Missing — caches exist, not wired |
-| 3 | d20 roll | Done |
-| 4 | ModifyRoll hooks | Missing |
-| 5 | AfterRoll hooks | Missing |
-| 6 | AC comparison | Done |
-| 7 | OnHit hooks | Done |
-| 8 | Damage resolution | Done (basic) |
-| 9 | Emit events | Done |
-| 10 | Reaction broadcast | Done — handled by `game.Server.processEvents` / `collectReactions` |
-| 11 | Spell effects | Missing — resolve_spell.go not started |
-| 12 | AfterDamage hooks | Missing |
+| 1 | `BeforeAttack` hooks | Done |
+| 2 | `ModifyAC` hooks (resolve defender AC) | Done |
+| 3 | `BeforeRoll` hooks (collected into `roll.Context`) | Done |
+| 4 | d20 roll (`RollD20` invokes Before/Modify/After hooks internally) | Done |
+| 5 | `ModifyRoll` hooks | Done (inside `RollD20`) |
+| 6 | `AfterRoll` hooks | Done (inside `RollD20`) |
+| 7 | AC comparison / hit determination | Done |
+| 8 | `OnHit` hooks | Done |
+| 9 | `BeforeDamage` hooks | Done |
+| 10 | `ModifyAttackingDamage` / `ModifyIncomingDamage` hooks | Done |
+| 11 | `AfterDamage` hooks | Done |
+| 12 | Concentration check (if target is concentrating) | Done |
+| 13 | Emit events | Done |
+| 14 | Reaction broadcast | Done — `game.Server.processEvents` / `collectReactions` |
 
 ---
 
 ## What Is Missing
 
-- **`resolve_spell.go`** — not started; no spell casting resolution.
-- **BeforeRoll / ModifyRoll / AfterRoll** — hook caches exist in the feature manager but are not dispatched in `ResolveAttackIntent`.
-- **`AfterDamage` hooks** — not dispatched.
-- **Saving throw resolver** — needed for spell effects and concentration checks.
-- **Area-of-effect targeting** — no multi-target resolution.
+- **Healing and Effect spell paths** — stubs in `ResolveCastIntent`; `spec.Healing` and `spec.Effect` branches are present but not implemented.
+- **`OnTurnStart` dispatch** — no resolver or reducer calls `OnTurnStartHooks()`; the infrastructure exists but the dispatch point does not.
 
 ---
 
 ## Next Steps
 
-- Wire `BeforeRoll`/`ModifyRoll`/`AfterRoll` into `ResolveAttackIntent` between steps 2–5.
-- Implement `resolve_spell.go` starting with attack-roll spells (Fire Bolt) and save spells (Burning Hands).
-- Wire `AfterDamage` hooks into `ResolveAttackIntent`.
+- Implement Healing and Effect spell paths in `ResolveCastIntent`.
+- Add `OnTurnStart` dispatch (either in `reduceTurnStarted` or a new `ResolveStartTurnIntent`).

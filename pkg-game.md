@@ -16,7 +16,7 @@ The game package is the orchestration layer. It owns the authoritative `*state.S
 
 `AddController(actorID, controller)` maps an actor to its controller and caches its `TurnCtx`.
 
-`Game` provides lookup closures that the resolve package needs — `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `TurnEnderLookup`, and `ControllerLookup` all wrap `g.state.Actors[id]` since `*state.Actor` satisfies all resolve interfaces. `ActorPosLookup` is provided directly as `g.state.World.PosOf`.
+`Game` provides lookup closures that the resolve package needs — `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `CasterLookup`, `TurnEnderLookup`, and `ControllerLookup` all wrap `g.state.Actors[id]` since `*state.Actor` satisfies all resolve interfaces. `ActorPosLookup` is provided directly as `g.state.World.PosOf`.
 
 ---
 
@@ -45,7 +45,7 @@ The turn loop calls `runCombatTurn` or `runExplorationTurn` based on mode, then 
 
 ### collectReactions
 
-Iterates turn order, checking each actor's `ReactionHooks()` and `rules.CanReact`. For player actors it pushes an `EventReaction` to the events channel before blocking on `NextIntent`. For AI actors it calls `ctrl.React` directly. The same `ControllerCtx` callback pattern applies to both — `ctrl.React(cctx, tctx, *rctx)` calls `ctx.Emit(intent)` + `ctx.Done()`.
+Iterates turn order, checking each actor's `ReactionHooks()` and `rules.CanReact`. For player actors it pushes an `EventReaction` to the events channel before blocking on `NextIntent`. For AI actors it calls `ctrl.React` directly. The same `ControllerCtx` callback pattern applies to both.
 
 ### Event Loop (goroutine)
 
@@ -80,7 +80,7 @@ Snapshots are built under `sync.RWMutex` and cached in `s.snap`.
 
 Two modes: `CombatMode` and `ExplorationMode`.
 
-`checkTransition()` is called in the server turn loop after each turn. If in `CombatMode` and all hostile actors are dead, it transitions to `ExplorationMode`.
+`checkTransition()` is called after each turn. If in `CombatMode` and all hostile actors are dead, it transitions to `ExplorationMode`.
 
 Exploration → combat transition happens inside `runExplorationTurn`: when an `events.Attack` event is returned by the resolver, the server calls `EndExploration` + `StartCombat` with all combatants.
 
@@ -98,7 +98,7 @@ In combat mode, `AdvanceTurn()` increments an index into the initiative order; w
 
 `Apply(events)` iterates the slice and calls `state.Reduce(g.state, e)` for each event.
 
-`Route(intent)` type-switches on the intent and delegates to the appropriate resolver. Returns `ErrUnknownIntent` for unrecognized types.
+`Route(intent)` type-switches on the intent and delegates to the appropriate resolver. Handles: `IntentAttack`, `IntentCast`, `IntentActivate`, `IntentMove`, `IntentEquip`, `IntentUnequip`, `IntentReact`, `IntentEndTurn`. Returns `ErrUnknownIntent` for unrecognized types.
 
 ---
 
@@ -121,8 +121,8 @@ Both `EndCombat` and `EndExploration` are stubs with no cleanup logic yet.
 ## What Is Missing
 
 - **`EndCombat` / `EndExploration`** — stubs; no cleanup logic.
-- **Spell routing** — `Route()` has no case for `IntentCast`.
 - **`OnTurnEnd` dispatch** — needed for Raging dispel and other end-of-turn features.
+- **Concentration check dispatch** — `DealDamage` events against a concentrating actor should trigger `ConcentrationCheck`.
 
 ---
 
@@ -130,4 +130,4 @@ Both `EndCombat` and `EndExploration` are stubs with no cleanup logic yet.
 
 - Dispatch `OnTurnEnd` hooks from the turn loop.
 - Implement `EndCombat` with state cleanup (reset reactions, clear concentration, etc.).
-- Add `IntentCast` case to `Route()` once `resolve_spell.go` exists.
+- Wire concentration check after `DealDamage` reduction when the target is concentrating.
