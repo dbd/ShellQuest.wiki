@@ -366,7 +366,7 @@ Rules are read-only. Effects influence rule queries passively (e.g. Charmed effe
 
 `SavingThrowBonus(actor Stater, stat types.Stat) int` is the authoritative function for all saving throw modifier lookups. It accounts for stat modifier, proficiency bonus, and will later incorporate spell/feature modifiers without changing call sites. `Stater` requires `Stats()` and `ProficiencyBonus()`.
 
-`MaxSpellSlots(actor Classer) [10]int` computes the actor's maximum spell slots per level by summing effective caster levels across all classes (`FullCaster` = level, `HalfCaster` = ceil(level/2)) and indexing `types.SpellSlotTable`. It calls `classspec.Lookup` internally — no registry is passed in. Warlock pact magic slots are handled separately (not yet implemented).
+`MaxSpellSlots(actor Classer) [10]int` computes the actor's maximum spell slots per level by summing effective caster levels across all classes (`FullCaster` = level, `HalfCaster` = ceil(level/2)) and indexing `types.SpellSlotTable`. It uses `registry.GlobalRegistry.Classes.Get(key)` to look up class specs. Warlock pact magic slots are handled separately (not yet implemented).
 
 ### Action Economy
 
@@ -535,10 +535,6 @@ They do not execute logic.
 - `SpeciesSpec`
 - `ClassSpec`
 
-### Static Lookup Pattern
-
-Spec packages that `rules` needs to query without a registry dependency expose a static `Lookup(key) (Spec, bool)` function implemented as a `switch` — no global variables, no registration calls. `classspec.Lookup` is the first example; when species are added, `speciesspec.Lookup` will follow the same pattern.
-
 ---
 
 ## Invariants vs Variable Content
@@ -586,15 +582,18 @@ Save/load rules:
 
 # Progression
 
-_(planned — `internal/domain/progression/` does not yet exist)_
+Progression logic lives across `rules`, `state`, `feature`, and `resolve` — there is no standalone `progression/` package.
 
-Level-up and character creation should emit events:
+**XP and leveling flow:**
 
-- `GrantFeature`
-- `SpellLearned`
-- `ResourceMaxIncreased`
-
-Reducers apply them.
+1. `reduceDealDamage` emits `ActorDied` when damage kills an actor.
+2. `reduceActorDied` computes `rules.XPForCR(dead.CR())`, splits it evenly among living hostile actors, and emits one `XpGained` per recipient.
+3. `reduceXpGained` adds the XP to the actor and emits one `GrantFeature{LevelUpAvailable}` per level threshold crossed (via `rules.LevelForXP`).
+4. `reduceGrantFeature` constructs the `LevelUpAvailable` feature and adds it to the actor.
+5. The player activates it via `IntentActivate` → `ResolveActivateIntent`, which calls `ctx.Prompter.Prompt()` so the player chooses a class.
+6. `ResolveActivateIntent` rolls `hitDie + CON modifier (floor 1)` and emits `ClassLevelGained{ActorID, ClassKey, HPGain}`.
+7. `reduceClassLevelGained` increments the class level, applies the HP gain, and fans out `GrantFeature` events for the new level's grants from the class spec's `Progression` table.
+8. `LevelUpAvailable.Activate()` sets `Dispel: true` on `ActivationResult`, causing `ResolveActivateIntent` to emit `ExpireEffect` for the feature immediately — preventing double activation within the same turn.
 
 ---
 

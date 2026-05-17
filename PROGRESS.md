@@ -10,32 +10,25 @@ See package docs for what is implemented in each package.
 
 | Item | Notes |
 |------|-------|
-| `state.reduceGrantFeature` | Used for level-up grants; effect-spawned features bypass this via `reduceApplyEffect` |
-| BeforeRoll/ModifyRoll/AfterRoll dispatch | Hook caches exist in feature.Manager; not yet wired into attack pipeline |
-| Raging dispel | `Raging.Dispel()` needs `OnTurnEnd` hook to check attack/attacked-this-turn and emit `ExpireEffect` |
-| PlayerController proper blocking | Currently a sentinel; server reads cmd channel directly |
-| AI target selection non-deterministic | Map iteration; needs targeting + rules packages |
-| resolve_spell.go | Not started |
-| Spell content | `specs/spell/`, `spells/` packages are empty |
-| Species specs | `specs/species/` empty (but `feature/species/` has Lucky) |
-| Item content | Only Dagger exists; no armor items, consumables |
-| Spec registries | Only ClassRegistry implemented; SpellRegistry, ItemRegistry, EffectRegistry, SpeciesRegistry planned |
-| AI pathfinding | `World.Path` (A*) exists but not wired into AI movement |
-| Progression / level-up | `internal/domain/progression/` not started |
-| Save/load: load flow in server | `Reconstruct` implemented; not yet wired into server startup "continue" path |
-| Area transitions | No multi-area support yet |
-| Targeting mode in UI | Player attack hardcodes `ActorID(2)`; no target selection cursor |
+| `OnTurnStart` dispatch | Hook caches and `actor.OnTurnStartHooks()` exist; `reduceTurnStarted` does not call them |
+| `OnRest` mechanics | `OnRest` hook implemented by Rage, Second Wind, Action Surge; no rest intent or game-loop trigger exists |
+| `OnKill` dispatch | Hook interface and manager cache exist; nothing calls it after `ActorDied` reduction |
+| Condition features | Charmed, Frightened, Poisoned, Restrained — no `FeatureTypeKeyForEffect` mapping and no feature implementations |
+| Death saves | No death save events, rolls, or stabilization mechanics |
+| `ConcentrationCheck` event | Concentration-breaking hits dispatch directly to the feature hook rather than emitting a domain event |
+| TargetSpec validation in resolver | `TargetSpec` is not validated inside `ResolveAttackIntent` or `ResolveActivateIntent`; range and relation checks happen only at the UI layer |
+| Species specs | `specs/species/` does not exist; `feature/species/` has Lucky only |
+| Item content | Limited selection; no armor variety, consumables, or magic items |
+| Class spec completion | Barbarian, Fighter, Wizard levels 4+ not defined in `Progression` table |
+| Area transitions | No multi-area support |
 
 ---
 
 ## Next Up
 
-Vertical stack, in priority order:
-
-1. **Roll hooks** — wire BeforeRoll/ModifyRoll/AfterRoll into `ResolveAttackIntent`
-2. **AI targeting** — wire `rules.HasAttack` and `targeting` package for deterministic target selection
-3. **UI targeting** — targeting cursor mode for player attack selection
-4. **Raging dispel** — `Raging.Dispel()` via `OnTurnEnd` hook dispatch
-5. **Attack bonus** — implement `rules.AttackBonus(actor)` using STR/DEX modifier + proficiency
-6. **Spell resolver** — `resolve_spell.go` for attack-roll + save spells
-7. **Wire procedural generation** — replace `NewSimpleWorld()` in server startup with `WorldGenerator`; expose seed in spec for save/load reproducibility
+1. **`OnTurnStart` dispatch** — call `actor.OnTurnStartHooks()` from a new `ResolveStartTurnIntent` or from `reduceTurnStarted`
+2. **Rest intent** — add `IntentRest` and dispatch `OnRest` hooks so Rage uses and Second Wind reset
+3. **`OnKill` dispatch** — call `actor.OnKillHooks()` after `ActorDied` reduction
+4. **Condition features** — implement Charmed, Poisoned, Frightened, Restrained as effect-spawned features
+5. **Death saves** — add death save events, d20 roll at turn start when HP ≤ 0, stabilization at 3 successes
+6. **Class spec completion** — define Barbarian levels 4–5 (Extra Attack, Fast Movement), Fighter and Wizard levels 3+

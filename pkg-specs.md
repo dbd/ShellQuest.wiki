@@ -17,7 +17,7 @@ Specs do not execute logic. They are value types — loaded once at startup, reg
 - **`Classes *ClassRegistry`** — keyed by `types.ClassKey`; populated by `ClassRegistry.RegisterAll()`, which registers Barbarian, Fighter, and Wizard.
 - **`Spells *SpellRegistry`** — keyed by `types.SpellKey`; populated by `SpellRegistry.RegisterAll()`, which registers Fire Bolt, Magic Missile, Thunderwave, and Burning Hands.
 
-The spell resolver (`ResolveCastIntent`) looks up specs via `registry.GlobalRegistry.Spells.Get(key)` directly — no registry is passed through `Ctx`. Class specs are also looked up via `GlobalRegistry.Classes.Get(key)` to read the spellcasting profile during spell resolution.
+The spell resolver (`ResolveCastIntent`) looks up specs via `registry.GlobalRegistry.Spells.Get(key)` directly — no registry is passed through `Ctx`. Class specs are looked up via `GlobalRegistry.Classes.Get(key)` by the spell resolver (spellcasting profile) and by `ResolveActivateIntent` (hit die for HP gain on level-up).
 
 The item registry (`items.Registry`) is separate and constructed by the state factory. It is not part of `GlobalRegistry`.
 
@@ -29,18 +29,21 @@ The item registry (`items.Registry`) is separate and constructed by the state fa
 
 ```go
 type ClassSpec struct {
-    Key                  types.ClassKey
-    Name                 string
-    HitDie               types.Die
-    PrimaryAbility       types.Stat
-    Resources            []types.ResourceKey
-    SpellcastingProfile  types.SpellcastingProfile
-    Grants               []LevelGrant
+    Key                 types.ClassKey
+    Name                string
+    HitDie              dice.Die
+    PrimaryAbility      types.Stat
+    Resources           []types.ResourceKey
+    GrantedProficiency  types.Tags
+    Progression         []LevelGrant
+    SpellcastingProfile types.SpellcastingProfile
+    EligibleSpells      map[int][]types.SpellKey
 }
 
 type LevelGrant struct {
-    Level         int
-    GrantFeatures []types.FeatureKey
+    Level                   int
+    GrantFeatures           []types.FeatureKey
+    SpellcastingProgression types.SpellcastingProgression
 }
 ```
 
@@ -104,11 +107,6 @@ The flags (`AttackRoll`, `DirectDamage`, `Healing`, `Effect`, `Move`) are not mu
 
 ---
 
-## Static Lookup Pattern
-
-Some packages (`rules`) need to query class specs without accepting a registry argument. These expose a static `Lookup(key) (Spec, bool)` function implemented as a `switch` — no global variables, no registration calls. `classspec.Lookup` is the first example. New content types that `rules` needs at query time should follow the same pattern.
-
----
 
 ## Planned Spec Packages
 

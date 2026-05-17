@@ -67,13 +67,14 @@ Full pipeline for casting a spell:
 
 ## ResolveActivateIntent (`activate.go`)
 
-Pipeline for activating a feature (e.g. Rage, Second Wind):
+Pipeline for activating a feature (e.g. Rage, Second Wind, Level Up):
 
 1. Actor lookup via `ActivatorLookup`.
 2. Find `Activatable` by `FeatureInstanceID` in actor's `ActivatablesHooks()` cache.
-3. Call `CanActivate(ctx)` — if error, return error with no events.
-4. Call `Activate(ctx)` — pure; returns `ActivationResult`.
-5. Build events: `TurnBudgetSpent`, `ActivateFeature`, `ApplyEffect` for each effect, `HealDamage` for each heal, etc.
+3. Wire the actor's controller (via `ControllerLookup`) as `Prompter` on `ActivationCtx` — features that need player input (e.g. class choice on level-up) call `ctx.Prompter.Prompt()`.
+4. Call `CanActivate(ctx)` — if error, return error with no events.
+5. Call `Activate(ctx)` — pure; returns `ActivationResult`.
+6. Build events: `TurnBudgetSpent`, `ActivateFeature`, `ApplyEffect` for each effect, `HealDamage` for each heal, `ClassLevelGained` for each `LevelUpIntent` (rolling `hitDie + CON modifier`, floor 1), and if `result.Dispel` is true, `ExpireEffect{SpawnedFeatureID: feat.ID()}` to immediately remove the activating feature from state.
 
 ---
 

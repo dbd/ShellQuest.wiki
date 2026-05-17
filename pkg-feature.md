@@ -92,7 +92,9 @@ The `RerolledTrigger` string on `roll.Context` prevents a feature from prompting
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen.
 - `Use(ctx *UseCtx)` — called by the reducer after the `ActivateFeature` event to spend the use.
 
-`ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `Cost`, `Cancel`.
+`ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `LevelUpIntents`, `Log`, `Cost`, `Dispel`, `Cancel`.
+
+`Dispel: true` instructs `ResolveActivateIntent` to emit `ExpireEffect` for the activating feature immediately after processing, removing it from state without waiting for end of turn. Use this for one-shot features that should disappear as soon as they are consumed (e.g. `LevelUpAvailable`).
 
 ### Class Resources
 
@@ -105,6 +107,16 @@ Features that have limited daily uses share a resource model via `types.Resource
 - `React(ctx)` — returns `ReactionResult`.
 
 `ReactionResult` fields: `Negate` (e.g. Shield), `AttackIntent` (e.g. Opportunity Attack), effect/damage intents. `Cancel: true` skips the reaction.
+
+---
+
+## Progression Features
+
+`LevelUpAvailable` is granted by `reduceXpGained` whenever the actor's XP total crosses a level threshold (one feature per level crossed). It is an activatable feature with `CostFree` that the player triggers at will through the normal intent pipeline.
+
+`Activate()` calls `ctx.Prompter.Prompt()` to present all registered class names and blocks until the player selects one. It returns `ActivationResult{LevelUpIntents: [{ActorID, ClassKey}], Dispel: true}`. The `Dispel: true` flag causes `ResolveActivateIntent` to emit `ExpireEffect` for the feature immediately, removing it from state before any subsequent intent is processed — preventing multiple activations of the same level-up token.
+
+`ResolveActivateIntent` handles each `IntentLevelUp` by looking up the class spec, rolling `hitDie + CON modifier (min 1)`, and emitting `ClassLevelGained{ActorID, ClassKey, HPGain}`. `reduceClassLevelGained` then increments the class level, applies the HP gain, and fans out `GrantFeature` events for the new level's grants.
 
 ---
 

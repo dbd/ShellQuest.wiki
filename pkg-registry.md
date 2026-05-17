@@ -29,13 +29,13 @@ Controllers and the game server receive a `*Registry` for spec lookups.
 
 ## ClassRegistry (`class_registry.go`)
 
-Maps `types.ClassKey` to `specs.ClassSpec`. `RegisterAll()` loads all class specs — currently only `specs.Barbarian()`. The registry is populated once at startup and is read-only thereafter.
+Maps `types.ClassKey` to `specs/class.ClassSpec`. `RegisterAll()` registers Barbarian, Fighter, and Wizard. `All()` returns all specs sorted by name. The registry is populated once at startup and is read-only thereafter.
 
 ---
 
 ## SpellRegistry (`spell_registry.go`)
 
-Maps `types.SpellKey` to `specs/spell.SpellSpec`. The struct and `Register`/`MustRegister`/`Lookup` methods are implemented and wired into `Registry.New()`. `RegisterAll()` is a stub — no spell specs are registered yet. Spell specs belong in `specs/spell/`.
+Maps `types.SpellKey` to `specs/spell.SpellSpec`. `RegisterAll()` registers Fire Bolt, Magic Missile, Thunderwave, and Burning Hands. The spell resolver looks up specs via `GlobalRegistry.Spells.Get(key)` directly.
 
 ---
 
@@ -69,12 +69,7 @@ ClassSpec → LevelGrant{FeatureKey: FeatureRage}
 
 ## What Is Missing
 
-- **All registries except ClassRegistry** — SpellRegistry, ItemRegistry, FeatureRegistry, EffectRegistry, SpeciesRegistry are planned but not started.
-
----
-
-## Next Steps
-
-- Implement `SpellRegistry` and populate it with the first spell specs (Fire Bolt, Magic Missile) to unblock the spell resolver.
-- Add `SpeciesRegistry` with Human and Elf as the first two species.
-- Unify `items.Registry` under `domain/registry.Registry` as `ItemRegistry`.
+- **ItemRegistry** — `items.Registry` is separate and not part of `GlobalRegistry` yet.
+- **FeatureRegistry (spec side)** — for standalone feats not tied to a class.
+- **EffectRegistry** — condition metadata (duration defaults, save types).
+- **SpeciesRegistry** — racial traits, movement speeds, size categories.

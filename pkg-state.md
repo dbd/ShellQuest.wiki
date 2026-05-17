@@ -16,7 +16,7 @@ The state package owns the authoritative in-memory representation of a game inst
 
 ## Actor
 
-`Actor` is an opaque struct. Externally it exposes read-only accessors: HP/MaxHP, IsDead, Stats, Movement (feet), TurnBudget, ProficiencyBonus, ClassLevel, SpellSlotsRemaining, Equipment, Inventory, EquippedWeapon/EquippedArmor, Features/Effects lists, HasFeature/HasEffect/HasAnyEffect queries, `Groups() []faction.Group` (the actor's faction memberships), and all hook delegation methods (`BeforeAttackHooks()`, `OnHitHooks()`, etc. — one per hook category, delegating to the internal `feature.Manager`).
+`Actor` is an opaque struct. Externally it exposes read-only accessors: HP/MaxHP, IsDead, Stats, Movement (feet), TurnBudget, ProficiencyBonus, ClassLevel, XP, CR, SpellSlotsRemaining, Equipment, Inventory, EquippedWeapon/EquippedArmor, Features/Effects lists, HasFeature/HasEffect/HasAnyEffect queries, `Groups() []faction.Group` (the actor's faction memberships), and all hook delegation methods (`BeforeAttackHooks()`, `OnHitHooks()`, etc. — one per hook category, delegating to the internal `feature.Manager`).
 
 Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported — only reducers inside this package can call them. This is the package's core invariant.
 
@@ -44,7 +44,15 @@ Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported
 
 **`reduceEquipItem`** — looks up the item in inventory, spawns a weapon or armor feature, links its ID on the corresponding `ActorEquipment` field (`Weapon` or `Armor`).
 
-**`reduceGrantFeature`** — TODO stub; needed for level-up grants. Effect-spawned features bypass this via `reduceApplyEffect`.
+**`reduceGrantFeature`** — looks up the feature factory by `ev.Key`, constructs it via the registry with any supplied `ev.Params`, and adds it to the actor. Used for level-up grants and any other unconditional feature additions.
+
+**`reduceDealDamage`** — applies damage to the target actor. If the actor transitions from alive to dead as a result, emits `ActorDied`.
+
+**`reduceActorDied`** — awards XP to all living actors that are hostile to the dead actor. Splits `rules.XPForCR(dead.CR())` evenly (integer division) among recipients. Emits one `XpGained` per recipient. No-op if the dead actor has CR 0 or no living hostile recipients exist.
+
+**`reduceXpGained`** — adds the XP amount to the actor, then computes `rules.LevelForXP(newTotal) - rules.LevelForXP(oldTotal)` to determine how many levels were crossed. Emits one `GrantFeature{Key: FeatureLevelUpAvailable}` per level crossed.
+
+**`reduceClassLevelGained`** — increments `actor.classes[ev.ClassKey].Level`, applies `ev.HPGain` to `maxHp`, looks up the class spec, and fans out `GrantFeature` events for any features listed in the matching `LevelGrant.GrantFeatures` entry.
 
 ---
 
@@ -62,11 +70,5 @@ Designed for snapshot serialization: simple types only, keys instead of specs, p
 
 ## What Is Missing
 
-- **`reduceGrantFeature`** — needed for level-up; currently a stub (TODO comment in source).
-
----
-
-## Next Steps
-
-- Implement `reduceGrantFeature` for level-up feature grants.
-- Wire `ActorDied` check after `reduceDealDamage` if not already automatic.
+- **`OnTurnStart` dispatch** — hooks and manager cache exist but `reduceTurnStarted` does not call them.
+- **Rest mechanics** — `OnRest` hooks exist on several features but no rest intent or game-loop trigger drives them.

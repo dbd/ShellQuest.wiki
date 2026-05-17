@@ -27,16 +27,18 @@ All events implement `Event` (a single `EventKind() string` method). The kind st
 
 **Combat:**
 - `Attack` — emitted on hit AND miss; reducer is a no-op on miss, but opens reaction windows (e.g. Shield).
-- `DealDamage` — damage applied after a hit or effect; reducer adjusts HP and may emit `ActorDied`.
+- `DealDamage` — damage applied after a hit or effect; reducer adjusts HP and emits `ActorDied` if the actor transitions from alive to dead.
 - `HealDamage` — HP restored to an actor; reducer adjusts HP.
 - `HitPointsChanged` — net HP delta and resulting total after damage or healing.
-- `ActorDied` — actor's HP reached zero.
+- `ActorDied` — actor's HP reached zero; reducer awards XP to living hostile actors via `XpGained` events.
 - `Targeted` — an actor was targeted by an attack or spell; used to update `LastTargeterID`.
 - `SavingThrow` — records a saving throw outcome (stat, DC, roll, total, success).
 
 **Effects:** `ApplyEffect`, `ExpireEffect`, `TickEffects` (end-of-turn signal that drives `effect.Manager.Tick()`).
 
 **Features:** `GrantFeature`, `RemoveFeature`, `ActivateFeature`.
+
+**Progression:** `XpGained` (actor ID + amount; reducer checks for level threshold crossings and emits `GrantFeature{LevelUpAvailable}` per level gained), `ClassLevelGained` (actor ID + class key + HP gain; reducer increments class level, applies HP, fans out level-grant features).
 
 **Spells:** `SpellCast` (actor, spell key, slot level), `SpellSlotUsed` (actor, spell key, slot level; emitted even for cantrips with `SlotLevel=0` for future tracking).
 
@@ -66,7 +68,7 @@ All intents implement `Intent` (a single `Name() string` method for logging).
 - `IntentReroll` — player's response to an `EventReroll` prompt; carries `Accepted bool`.
 
 **Used internally by resolvers (not routed directly):**
-`IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentHeal` — returned in `ActivationResult` / `ReactionResult` and converted to domain events by the resolver.
+`IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentHeal`, `IntentLevelUp` — returned in `ActivationResult` / `ReactionResult` and converted to domain events by the resolver. `IntentLevelUp{ActorID, ClassKey}` is returned by `LevelUpAvailable.Activate()` and handled by `ResolveActivateIntent` to emit `ClassLevelGained`.
 
 ---
 
