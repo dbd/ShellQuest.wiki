@@ -24,13 +24,15 @@ The `types.Item` base interface (from `internal/domain/types`) requires `Instanc
 
 `Item` wraps a `types.ItemTemplate` and generates an `ItemInstanceID` at construction time via `NewItem(spec)`. The caller modifies the template before passing it — all tags and attributes come from the template and do not change after construction. `NewWeapon` and `NewArmor` are typed constructors that validate the template before wrapping it.
 
+`Item.Key()` returns the item's own `key` when one is set and otherwise falls back to the template's key. Templates are constants, so an item generated from one can carry its own key. The `"key"` param saves it, and its default is `""` so params without a key leave the fallback in place.
+
 ---
 
 ## Registry (`registry.go`)
 
 The item registry maps `types.ItemKey` to a `Factory func(params map[string]any, ctx Ctx) (types.Item, error)`. Factories deserialize instance-level overrides from the params map on top of the default template — this is the save/load path.
 
-`RegisterWeapons(r)` and `RegisterArmors(r)` register all SRD items into a provided registry. The registry is constructed and wired by the state factory on startup.
+`RegisterWeapons(r)` and `RegisterArmors(r)` register all SRD items into a provided registry. `r.RegisterTemplate(tmpl)` registers a factory for a plain item template (no weapon or armor spec); production has no plain-item content yet, so only tests use it. The registry is constructed and wired by the state factory on startup.
 
 ---
 

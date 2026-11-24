@@ -26,7 +26,31 @@ The resolve package defines its own minimal actor interfaces to avoid depending 
 `Hooks() []hooks.Feature` is the only hook accessor. Resolvers filter it with `hooks.Of[hooks.X]`, fetching once per actor per flow and passing the slice to helpers (see [Hooks](pkg-hooks.md#discovery-ofgo)).
 - **`Caster`** — extends `types.Progressor` with spellcasting queries (`SpellClass`, `PreparedSpells`, `SpellSlotsRemaining`). Used by spell resolution.
 
-All are satisfied by `*state.Actor` and by `testutil.Actor`.
+All are satisfied by `*state.Actor`. Resolver tests use real actors (see Testing below).
+
+---
+
+## Route (`route.go`)
+
+`Route(ctx, intent)` maps an intent to its resolver and returns that resolver's events.
+Unknown intent types return `ErrUnknownIntent`. **Rule:** `Route` is a stateless mapping. It
+never applies events, never collects reactions and never decides what runs next; that
+scheduling belongs to `game` (`game.Route` calls it with `g.resolveCtx()`). Phase 5's
+continuation routing follows the same rule.
+
+---
+
+## Testing
+
+Resolver tests build real `*state.Actor`s with `dummies.Actor()` and a `resolve.Ctx` whose
+lookups read a real `*state.State`. The helpers are in `helpers_test.go` and are described in
+[Testutil](pkg-testutil.md#resolver-test-helpers-internaldomainresolvehelpers_testgo):
+
+- Assertions are event-shaped: the events are the resolver's contract.
+- Behavioral cases (resources spent, damage applied, slots used, effects applied) also run
+  through `route`, which applies the events and their follow-ups, and then check the state.
+- Error and cancel paths inject `testutil` stub hooks through `dummies.Actor().Feature`.
+  Hook-error tests require the stub's own error with `wantHookErr`.
 
 ---
 

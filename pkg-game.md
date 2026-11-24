@@ -106,7 +106,7 @@ In combat mode, `AdvanceTurn()` increments an index into the initiative order; w
 
 `Apply(events)` iterates the slice and calls `state.Reduce(g.state, e)` for each event.
 
-`Route(intent)` type-switches on the intent and delegates to the appropriate resolver. Handles: `IntentAttack`, `IntentCast`, `IntentActivate`, `IntentMove`, `IntentEquip`, `IntentUnequip`, `IntentReact`, `IntentEndTurn`. Returns `ErrUnknownIntent` for unrecognized types.
+`Route(intent)` calls `resolve.Route(g.resolveCtx(), intent)` and returns the events without applying them. The intent→resolver switch lives in `resolve` (see `pkg-resolve.md`); `game` owns everything about when to route and what happens to the events: `Apply`, reaction windows in `processEvents`, turn order and save boundaries. Unknown intents return `resolve.ErrUnknownIntent`.
 
 ---
 
