@@ -22,10 +22,13 @@ type Feature interface {
     ID()       types.FeatureInstanceID
     Name()     string
     Priority() int
+    types.Saveable // ToParams() types.Params
 }
 ```
 
 `Priority()` determines dispatch order when multiple features implement the same hook (higher runs first). Hook interfaces are additive — a feature implements whichever it needs.
+
+Every feature is saveable; forgetting `ToParams` is a compile error. Stateless features still save `id` (and `class` where they have one). `Weapon` and `Armor` have an `id`-only `ToParams` but are never saved — they are derived from the equipped item.
 
 ---
 
@@ -33,13 +36,20 @@ type Feature interface {
 
 The feature manager holds the canonical `All []Feature` slice plus pre-indexed hook caches (one slice per hook interface). Caches are rebuilt on every `Add` or `Remove` via type assertions — no per-dispatch assertion overhead.
 
-Key methods beyond the hook accessors: `Has(id)` by instance ID, `HasType(key)` by feature key, `Get(id)`, `Remove(id) bool`, `Rebuild()`, `Saveables()` (returns features that implement `types.Saveable`). Caches are never serialized; they are reconstructed on load by re-adding each feature from the `All` slice.
+Key methods beyond the hook accessors: `Has(id)` by instance ID, `HasType(key)` by feature key, `Get(id)`, `Remove(id) bool`, `Rebuild()`, `All()`. Caches are never serialized; they are reconstructed on load by re-adding each feature from the `All` slice.
 
 ---
 
 ## Registry
 
-The feature registry (`Registry`) maps `types.FeatureKey` to a `Factory func(params map[string]any, ctx Ctx) (Feature, error)`. `NewWithParams(key, params, ctx)` creates a feature instance from a key and optional params map — used by reducers to spawn features without knowing concrete types.
+The feature registry (`Registry`) maps `types.FeatureKey` to a `Factory func(params map[string]any, ctx Ctx) (Feature, error)`. `NewWithParams(key, params, ctx)` creates a feature instance from a key and optional params map — used by reducers to spawn features without knowing concrete types. Every call returns a fresh instance.
+
+`Ctx{OwnerID, ClassKey, ID}` is the creation context:
+- `OwnerID` — the actor that owns the feature.
+- `ClassKey` — the class that granted it, carried on `GrantFeature.ClassKey` and `ApplyEffect.ClassKey` (and from there on `IntentEffect.ClassKey`, so an effect feature like Raging inherits Rage's class). Class-scoped features use it for `actor.ClassLevel(f.classKey)`.
+- `ID` — the instance ID to reuse; set from `FeatureSpec.ID` on load. `Ctx.InstanceID()` allocates a new ID when it is zero.
+
+The class, species and effect packages register each feature from a spec whose `newFunc` is the feature's constructor, `NewX(ctx feature.Ctx) feature.Feature`. The factory builds the instance from ctx, then applies saved params with `types.ApplyParams`; each param's `Default` is the field's current value, so a missing param keeps what ctx set and a present one wins.
 
 `feature.RegisterAll`, `class.RegisterAll`, `effects.RegisterAll`, and `species.RegisterAll` each register their factories during startup.
 
@@ -98,7 +108,7 @@ The `RerolledTrigger` string on `roll.Context` prevents a feature from prompting
 
 ### Class Resources
 
-Features that have limited daily uses share a resource model via `types.Resource` (`{Uses, Used}`) stored on the actor by `types.ResourceKey`. `Use()` increments `Used`; `OnRest` resets from a class-level table. Multiple features can share one pool. Example: `SecondWind` activation and `TacticalMind`'s `AfterRoll` reroll both draw from `ResourceSecondWind`.
+Features that have limited daily uses share a resource model via `types.Resource` (`{Uses, Used}`) stored on the actor by `types.ResourceKey`. `Use()` increments `Used`; `OnRest` resets `Uses` from `rules.ResourceCapacity(key, classLevel)`. Pools are created when the class level that grants them is gained (`grantClassLevel` in `state`): a new pool starts with `Used = 0`, and each level-up raises `Uses` to the new capacity without refilling `Used`. Multiple features can share one pool. Example: `SecondWind` activation and `TacticalMind`'s `AfterRoll` reroll both draw from `ResourceSecondWind`.
 
 ### Reactions — dispatched from `ResolveReactIntent`
 

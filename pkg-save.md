@@ -37,22 +37,21 @@ Rebuilds a `*state.State` from a loaded `SaveFile`:
 1. Restores all atomic ID counters so new IDs don't collide with loaded ones.
 2. Creates a fresh state via the factory.
 3. Regenerates the world from `WorldSpecDTO` (spec + seed) using `pcg_world.WorldGenerator` — the world is never stored as tile data, only as a reproducible spec.
-4. Reconstructs each actor via the factory using the deserialized param maps.
+4. Reconstructs each actor via `state.Factory.NewActor` using the deserialized param maps — the same entry point as a new actor. Saved features keep their IDs; defaults and grants skip what the save already has; weapon and armor features are rebuilt from the equipped items.
 
-Returns the state and the raw `Game` params map for the caller to configure the server.
+Returns the state and the raw `Game` params map for the caller to configure the server. The game params include `rng_seed` and `rng_state` (the RNG's hex-encoded position); passing them to `game.NewGame` restores the RNG so the dice sequence continues where it left off. A save without `rng_state` falls back to the seed.
 
 ### JSON Type Fixups
 
-Because Go's `encoding/json` decodes numbers as `float64` and structs as `map[string]any`, `entryToParams` re-marshals several fields back to their concrete Go types before passing them to the actor factory (`Stats`, `TurnBudget`, `[]types.Effect`, class map, feature specs, inventory specs, equipment spec).
+Because Go's `encoding/json` decodes numbers as `float64` and structs as `map[string]any`, `entryToParams` re-marshals several fields back to their concrete Go types before passing them to the actor factory (`Stats`, `TurnBudget`, `[]types.Effect`, class map, feature specs, inventory specs, equipment spec). Structs without JSON tags (`FeatureSpec`, `ItemSpec`, `ActorEquipmentSpec`) are encoded with capitalized field names, so the fixups read `Type`/`ID`/`Params`, `Key`/`Params` and `Weapon`/`Armor`.
 
 ### Server Integration
 
-The server handles `CommandSave` in its event loop, calling `SaveState` with the current state, world, game params, and counters. Load is handled by the caller before `Server.Run` starts.
+The server's event loop queues `CommandSave` onto `saveReqs` without blocking; the turn loop takes queued saves only at action boundaries (before a controller acts, or while a player chooses an action) and calls `SaveState` via `Server.saveNow`. A save requested during a reaction or prompt waits for the next boundary. Load is handled by the caller before `Server.Run` starts.
 
 ---
 
 ## What Is Missing
 
-- **Load flow in server** — `Reconstruct` is implemented but not yet wired into the main binary's "continue" path; there is no "load save" option at startup.
 - **Game params stabilization** — `SaveFile.Game` is a `map[string]any` for mode/round/initiative order; the exact keys are not yet finalized.
-- **Inventory reconstruction** — items are stored as `[]types.ItemSpec`; the factory needs the item registry to reconstruct them from specs.
+- **Shield slot** — `ActorEquipmentSpec` has a `Shield` field, but the actor's `equipment` getter only saves `Weapon` and `Armor`, so an equipped shield is lost on load.

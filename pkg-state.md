@@ -22,6 +22,20 @@ Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported
 
 `Actor` implements `types.Saveable` via `ToParams()`, which covers all serializable fields (`id`, `name`, `hp`, `classes`, `features`, `effects`, `inventory`, `equipment`, `groups`, etc.). Groups are serialized as `[]types.GroupKey` strings and reconstructed via `faction.Lookup` on load. Used by `internal/adapters/save`.
 
+The `features` param saves every feature as `feature.FeatureSpec{Type, ID, Params}`, skipping `FeatureWeapon` and `FeatureArmor` by type key: those are derived from the equipped items.
+
+---
+
+## Actor Construction
+
+`Factory.NewActor(params)` is the single entry point for new and loaded actors:
+
+1. `applyActorParams` applies `Actor.ToParams()` and builds effects, features (via the registry, with `Ctx{OwnerID, ID: spec.ID}` so saved IDs are kept), inventory and then equipment. Each equipped slot goes through `equipItem`, the helper `reduceEquipItem` also uses, which adds the weapon or armor feature and sets the item's granted-feature reference. An equipment ID not in the inventory leaves the slot empty.
+2. Defaults: Opportunity Attack if missing; Unarmed Strike added to the inventory if missing, and equipped only when it was just added and the weapon slot is empty.
+3. Grants: `grantClassLevel` for each class level 1..n, then species and background grants and background proficiency.
+
+Because loading runs steps 2 and 3 too, each must skip what is already present (`HasType` for features, inventory key for Unarmed Strike, existing proficiency effects for backgrounds). Feature dedup is by type only.
+
 `ProficiencyBonus()` sums total class levels and maps to the standard D&D proficiency table.
 
 ---
@@ -30,7 +44,7 @@ Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported
 
 `Reduce(s *State, e events.Event)` is a type-switch over every domain event type, delegating to a `reduceXxx` function in one of the `reduce_*.go` files. The key reducers:
 
-**`reduceApplyEffect`** — the Effect → Feature bootstrap. When an `ApplyEffect` arrives, it consults `effect.FeatureTypeKeyForEffect` to determine whether a behavior feature should be spawned alongside the effect. If so, it constructs the feature via the registry, adds it with its `EffectSrcID` linked, and adds the effect. This is how `EffectRaging → FeatureRaging` works.
+**`reduceApplyEffect`** — the Effect → Feature bootstrap. When an `ApplyEffect` arrives, it consults `effect.FeatureTypeKeyForEffect` to determine whether a behavior feature should be spawned alongside the effect. If so, it constructs the feature via the registry with `Ctx{OwnerID, ClassKey: ev.ClassKey}`, adds it with its `EffectSrcID` linked, and adds the effect. This is how `EffectRaging → FeatureRaging` works.
 
 **`reduceTickEffects`** — called by the `TickEffects` event (emitted at end of turn). Calls `actor.tickEffects()` to advance durations and get expired effects, then for each expired effect removes any associated feature and the effect itself.
 
@@ -42,9 +56,9 @@ Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported
 
 **`reduceMove`** — calls `s.World.PlaceActor` (positions live on the world, not the actor).
 
-**`reduceEquipItem`** — looks up the item in inventory, spawns a weapon or armor feature, links its ID on the corresponding `ActorEquipment` field (`Weapon` or `Armor`).
+**`reduceEquipItem`** — calls `equipItem`: looks up the item in inventory, spawns a weapon or armor feature, sets the item's granted-feature reference, and links the item on the corresponding `ActorEquipment` field (`Weapon` or `Armor`).
 
-**`reduceGrantFeature`** — looks up the feature factory by `ev.Key`, constructs it via the registry with any supplied `ev.Params`, and adds it to the actor. Used for level-up grants and any other unconditional feature additions.
+**`reduceGrantFeature`** — looks up the feature factory by `ev.Key`, constructs it via the registry with any supplied `ev.Params` and `Ctx{OwnerID: ev.TargetID, ClassKey: ev.ClassKey}`, and adds it to the actor. Used for level-up grants and any other unconditional feature additions.
 
 **`reduceDealDamage`** — applies damage to the target actor. If the actor transitions from alive to dead as a result, emits `ActorDied`.
 
@@ -52,7 +66,7 @@ Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported
 
 **`reduceXpGained`** — adds the XP amount to the actor, then computes `rules.LevelForXP(newTotal) - rules.LevelForXP(oldTotal)` to determine how many levels were crossed. Emits one `GrantFeature{Key: FeatureLevelUpAvailable}` per level crossed.
 
-**`reduceClassLevelGained`** — increments `actor.classes[ev.ClassKey].Level`, applies `ev.HPGain` to `maxHp`, looks up the class spec, and fans out `GrantFeature` events for any features listed in the matching `LevelGrant.GrantFeatures` entry.
+**`reduceClassLevelGained`** — increments `actor.classes[ev.ClassKey].Level`, applies `ev.HPGain` to `maxHp`, looks up the class spec, and calls `grantClassLevel`. That creates any missing resource pools for the class (`Used = 0`), sets every pool's `Uses` to `rules.ResourceCapacity` for the new level without touching `Used`, and returns `GrantFeature{ClassKey}` events for the features in the matching `LevelGrant.GrantFeatures` entry. `NewActor` uses the same helper for levels 1..n.
 
 ---
 

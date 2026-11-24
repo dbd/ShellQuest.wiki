@@ -10,7 +10,7 @@ The game package is the orchestration layer. It owns the authoritative `*state.S
 
 ## Game Struct (`game.go`)
 
-`Game` holds `*state.State`, the injected `rand.RNG`, a `trace.Sink` (wrapped in a `MultiSink` with an internal `CaptureSink`), the feature behavior registry, a map of actor IDs to controllers, a map of actor IDs to cached `TurnCtx` values, the current mode, and combat/exploration state.
+`Game` holds `*state.State`, the injected `rand.RNG` (its position is saved as the `rng_state` game param and restored when `NewGame` applies `Config.Params`), a `trace.Sink` (wrapped in a `MultiSink` with an internal `CaptureSink`), the feature behavior registry, a map of actor IDs to controllers, a map of actor IDs to cached `TurnCtx` values, the current mode, and combat/exploration state.
 
 `State` is passed to `NewGame` separately from the `Config` struct. `NewGame` wraps the provided `Sink` in a `MultiSink` together with a `CaptureSink` for snapshot log draining.
 
@@ -52,7 +52,15 @@ Iterates turn order, checking each actor's `ReactionHooks()` and `rules.CanReact
 A separate goroutine reads from `s.cmds`:
 - `CommandIntent` — routes the intent to the correct `playerInputs[actorID]` channel for the turn loop.
 - `CommandJoin` — sends the cached `s.snap` to the events channel.
-- `CommandSave` — calls `save.SaveState` with current state, world, worldSpec, game params, and ID counters.
+- `CommandSave` — queued onto `saveReqs` (buffered; a full queue drops the request with an error event). The event loop never saves and never blocks on the queue, because it also forwards the player intents a pending reaction or prompt waits on.
+
+### Saves at Action Boundaries
+
+Saves read live state, so they run only on the turn-loop goroutine via `saveNow(path)`, which calls `save.SaveState` with current state, world, worldSpec, game params, and ID counters. The turn loop takes queued saves at action boundaries only:
+- `handleSaves()` before each `ctrl.Act`.
+- `nextActionIntent(actor)` — the player's action `NextIntent` — `select`s on `playerInputs[actor]` and `saveReqs`, saving and continuing to wait.
+
+Reaction and prompt waits (`collectReactions`, `sendPrompt`) read `playerInputs` directly and are not boundaries; a save requested during one is taken at the next boundary.
 
 ---
 

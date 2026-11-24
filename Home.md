@@ -285,7 +285,9 @@ Manager interface {
 
 ### Feature Instance Data
 
-Each concrete feature struct carries only simple-type instance data relevant to its behavior. All features expose the `feature.Feature` interface (`ID()`, `Type()`, `Name()`, `Priority()`). Additional per-feature fields (e.g. `uses int`, `classKey ClassKey`) live on the concrete struct.
+Each concrete feature struct carries only simple-type instance data relevant to its behavior. All features expose the `feature.Feature` interface (`ID()`, `Type()`, `Name()`, `Priority()`, `ToParams()`). `Feature` embeds `types.Saveable`, so every feature is saveable — a feature with no state still saves its `id` (and `class` where it has one). Additional per-feature fields (e.g. `uses int`, `classKey ClassKey`) live on the concrete struct.
+
+Features are constructed through the registry as `NewX(ctx feature.Ctx)`, where `Ctx{OwnerID, ClassKey, ID}` carries creation context: the owning actor, the class that granted the feature (set by `GrantFeature.ClassKey` / `ApplyEffect.ClassKey`), and the instance ID to reuse on load (`Ctx.InstanceID()` allocates a new ID when it is zero). The factory applies ctx first, then saved params; saved params win. Class-scoped features read their level with `actor.ClassLevel(f.classKey)`, never a hardcoded class.
 
 Invariants:
 - No complex objects or behavior-carrying types in instance fields
@@ -577,6 +579,10 @@ Save/load rules:
 - On load, factories reconstruct `[]feature.Feature` and `[]effect.Effect` from keys + instance data
 - Cached hook/lifecycle slices are rebuilt by calling `feature.Manager.Add` / `effect.Manager.Add` for each loaded instance — never deserialized directly
 - Ephemeral per-turn data (`UsedThisTurn bool`) is reset at turn boundaries via events, not at load time
+- Every feature is saved with its instance ID and restored with the same ID, except weapon and armor features: those are derived from the equipped items and rebuilt on load (new IDs, item's granted-feature reference updated). Nothing may hold a weapon or armor feature ID across an action boundary
+- New and loaded actors both go through `state.Factory.NewActor`. Its default features (Opportunity Attack, Unarmed Strike) and class, species and background grants run on load too, so each must skip what is already present. Unarmed Strike is equipped only when it was just added
+- The game RNG's position is saved as the `rng_state` game param, so a load continues the dice sequence rather than restarting from `rng_seed`
+- Saves are taken on the turn-loop goroutine at action boundaries only (before a controller acts, or while a player chooses an action) — never mid-resolution or during a reaction or prompt
 
 ---
 
