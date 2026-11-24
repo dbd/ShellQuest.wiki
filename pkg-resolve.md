@@ -18,10 +18,12 @@ The roll package provides d20 resolution primitives and initiative sorting, shar
 
 The resolve package defines its own minimal actor interfaces to avoid depending on `*state.Actor` directly:
 
-- **`Combatant`** — extends `types.Combatant` with hook accessors, equipment/inventory queries, and `rules.Equipper`. Used by attack and damage resolution.
-- **`Activator`** — extends `types.Progressor` with `ActivatablesHooks()`. Used by feature activation.
+- **`Combatant`** — extends `types.Combatant` with `Hooks()`, equipment/inventory queries, and `rules.Equipper`. Used by attack and damage resolution.
+- **`Activator`** — extends `types.Progressor` with `Hooks()`. Used by feature activation.
 - **`Hoarder`** — extends `types.ActorIdentity` with `Equipment()` and `Inventory()`. Used for equip/inventory queries.
-- **`Reactor`** — extends `types.ActorIdentity` with `ReactionHooks()`, `HasEffect()`, and `TurnBudget()`. Used by reaction resolution.
+- **`Reactor`** — extends `types.ActorIdentity` with `Hooks()`, `HasEffect()`, and `TurnBudget()`. Used by reaction resolution.
+
+`Hooks() []hooks.Feature` is the only hook accessor. Resolvers filter it with `hooks.Of[hooks.X]`, fetching once per actor per flow and passing the slice to helpers (see [Hooks](pkg-hooks.md#discovery-ofgo)).
 - **`Caster`** — extends `types.Progressor` with spellcasting queries (`SpellClass`, `PreparedSpells`, `SpellSlotsRemaining`). Used by spell resolution.
 
 All are satisfied by `*state.Actor` and by `testutil.Actor`.
@@ -70,7 +72,7 @@ Full pipeline for casting a spell:
 Pipeline for activating a feature (e.g. Rage, Second Wind, Level Up):
 
 1. Actor lookup via `ActivatorLookup`.
-2. Find `Activatable` by `FeatureInstanceID` in actor's `ActivatablesHooks()` cache.
+2. Find `Activatable` by `FeatureInstanceID` in `hooks.Of[hooks.Activatable](actor.Hooks())`.
 3. Wire the actor's controller (via `ControllerLookup`) as `Prompter` on `ActivationCtx` — features that need player input (e.g. class choice on level-up) call `ctx.Prompter.Prompt()`.
 4. Call `CanActivate(ctx)` — if error, return error with no events.
 5. Call `Activate(ctx)` — pure; returns `ActivationResult`.
@@ -146,7 +148,7 @@ The attack pipeline as implemented in `rollAttack` + `rollDamage` (both in `util
 ## What Is Missing
 
 - **Healing and Effect spell paths** — stubs in `ResolveCastIntent`; `spec.Healing` and `spec.Effect` branches are present but not implemented.
-- **`OnTurnStart` dispatch** — no resolver or reducer calls `OnTurnStartHooks()`; the infrastructure exists but the dispatch point does not.
+- **`OnTurnStart` dispatch** — no resolver or reducer dispatches `hooks.OnTurnStart`; the interface exists but the dispatch point does not.
 
 ---
 

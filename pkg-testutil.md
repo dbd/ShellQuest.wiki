@@ -42,7 +42,7 @@ Prefer `testutil.Actor` over defining local actor wrapper types in individual te
 
 ## Mock Managers (`managers.go`)
 
-`MockFeatureManager` and `MockEffectManager` implement `feature.Manager` and `effect.Manager` respectively without the real rebuild logic. They are used to inject specific pre-configured hook behavior in resolver tests.
+`MockFeatureManager` is an ordered `[]hooks.Feature`: `Add(f)` appends and `Hooks()` returns a copy. `testutil.Actor.Hooks()` delegates to it, and `WithFeature(f hooks.Feature)` adds to it, so a test injects hook behavior by adding a stub that implements the hook. `MockEffectManager` implements `effect.Manager`.
 
 ---
 

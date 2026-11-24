@@ -16,7 +16,10 @@ The state package owns the authoritative in-memory representation of a game inst
 
 ## Actor
 
-`Actor` is an opaque struct. Externally it exposes read-only accessors: HP/MaxHP, IsDead, Stats, Movement (feet), TurnBudget, ProficiencyBonus, ClassLevel, XP, CR, SpellSlotsRemaining, Equipment, Inventory, EquippedWeapon/EquippedArmor, Features/Effects lists, HasFeature/HasEffect/HasAnyEffect queries, `Groups() []faction.Group` (the actor's faction memberships), and all hook delegation methods (`BeforeAttackHooks()`, `OnHitHooks()`, etc. — one per hook category, delegating to the internal `feature.Manager`).
+`Actor` is an opaque struct. Externally it exposes read-only accessors: HP/MaxHP, IsDead, Stats, Movement (feet), TurnBudget, ProficiencyBonus, ClassLevel, XP, CR, SpellSlotsRemaining, Equipment, Inventory, EquippedWeapon/EquippedArmor, Features/Effects lists, HasFeature/HasEffect/HasAnyEffect queries, `Groups() []faction.Group` (the actor's faction memberships), and two views of its features:
+
+- `Features() []feature.Feature` — the full feature contract (`Type`, `Name`, `ToParams`), for code inside `state`, save and anything that needs more than hooks.
+- `Hooks() []hooks.Feature` — the same features, in the same order, as hook providers for `hooks.Of`. It returns a fresh slice each call, so callers never hold the manager's storage. Resolvers and `game` use this; `testutil.Actor` implements it too, because `testutil` can't import `feature`.
 
 Mutation methods (`applyDamage`, `addFeature`, `useAction`, etc.) are unexported — only reducers inside this package can call them. This is the package's core invariant.
 
@@ -48,7 +51,7 @@ Because loading runs steps 2 and 3 too, each must skip what is already present (
 
 **`reduceTickEffects`** — called by the `TickEffects` event (emitted at end of turn). Calls `actor.tickEffects()` to advance durations and get expired effects, then for each expired effect removes any associated feature and the effect itself.
 
-**`reduceActivateFeature`** — finds the feature by ID in `ActivatablesHooks()` and calls `Use()`. This is the only place `Use()` is called; `Activate()` itself is pure.
+**`reduceActivateFeature`** — finds the feature by ID in `hooks.Of[hooks.Activatable](a.Hooks())` and calls `Use()`. This is the only place `Use()` is called; `Activate()` itself is pure.
 
 **`reduceTurnStarted`** — resets `actionEconomy` to a zero `TurnBudget` and emits a `TurnStartedEvent` trace event.
 
@@ -72,7 +75,7 @@ Because loading runs steps 2 and 3 too, each must skip what is already present (
 
 ## FeatureManager and EffectManager
 
-Both use a backing `All` slice plus pre-indexed hook caches rebuilt on every `Add`/`Remove`. Caches are derived state — never serialized. On load, caches are reconstructed by re-adding all features from the deserialized `All` slice.
+Both are plain ordered slices with no derived indexes. The feature manager has no hook index; hooks are found with `hooks.Of` over `actor.Hooks()`. On load, features are re-added from the saved list in order, so dispatch order survives save/load. Derived weapon and armor features are re-added last.
 
 ---
 

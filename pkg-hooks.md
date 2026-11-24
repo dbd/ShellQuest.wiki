@@ -4,7 +4,7 @@ Package: `internal/domain/hooks`
 
 ## Purpose
 
-The hooks package defines all behavioral interfaces that features implement. It is the extension point for the domain: resolvers call hooks before and after each pipeline stage, features implement the hooks relevant to them, and the feature manager dispatches to the right set.
+The hooks package defines all behavioral interfaces that features implement. It is the extension point for the domain: resolvers call hooks before and after each pipeline stage, features implement the hooks relevant to them, and resolvers find the implementers with `hooks.Of`.
 
 **Key invariants:**
 - Hooks never import `state` — they receive pre-computed values, never look up actor state themselves.
@@ -20,9 +20,42 @@ The hooks package defines all behavioral interfaces that features implement. It 
 
 ---
 
+## Discovery (`of.go`)
+
+Hooks are discovered by type at the dispatch site. There is no per-hook index or cache.
+
+```go
+func Of[H Feature](providers []Feature) []H
+```
+
+`Of` returns the providers that implement `H`, in provider order. An empty result is normal. `H` is constrained to `Feature`, which rejects unrelated types but doesn't prove `H` is a hook interface.
+
+Providers come from the actor's single hook accessor, `Hooks() []hooks.Feature`, which `state.Actor` and `testutil.Actor` both implement and the resolve interfaces declare. It returns a fresh slice, so callers never hold the feature manager's storage.
+
+```go
+hs := attacker.Hooks()
+for _, h := range hooks.Of[hooks.BeforeAttack](hs) { ... }
+for _, h := range hooks.Of[hooks.OnHit](hs) { ... }
+```
+
+Rules:
+- Fetch an actor's hooks once per flow (`hs := a.Hooks()`) and run every `Of` for that actor against `hs`. Helpers take `[]hooks.Feature`, not the actor.
+- `Of` is a per-dispatch snapshot. A feature added or removed during a dispatch shows up only in later dispatches. Anything that affects the current roll or attack writes to the context, not to the feature list.
+- Dispatch follows feature-list order: saved features keep their order through save/load, and derived weapon and armor features come last. Hooks must not depend on that order.
+
+### Adding a hook
+
+1. Declare the interface here, embedding `Feature`.
+2. Implement it on the feature, with a compile-time assertion beside the type: `var _ hooks.ModifyIncomingDamage = (*Raging)(nil)`. Dispatch is a type assertion, so without this line a signature mismatch silently drops the feature.
+3. Dispatch it with `hooks.Of[hooks.X](hs)` at the call site.
+
+Nothing on the actor, the feature manager or `testutil` changes.
+
+---
+
 ## Hook Interfaces (`interfaces.go`)
 
-All hook interfaces except roll hooks embed a minimal `Feature` interface (`ID() types.FeatureInstanceID`) so dispatchers can identify which feature fired.
+All hook interfaces, including the roll hooks, embed a minimal `Feature` interface (`ID() types.FeatureInstanceID`) so dispatchers can identify which feature fired.
 
 **Turn lifecycle:** `OnTurnStart`, `OnTurnEnd`, `OnRest`, `ModifyTurnBudget`
 
@@ -50,17 +83,20 @@ Roll hooks differ from the others in two ways: their methods return function typ
 
 ```go
 type BeforeRoll interface {
+    Feature
     BeforeRoll(ctx *RollContext) roll.BeforeRoll
 }
 type ModifyRoll interface {
+    Feature
     ModifyRoll(ctx *RollContext) roll.ModifyRoll
 }
 type AfterRoll interface {
+    Feature
     AfterRoll(ctx *RollContext) roll.AfterRoll
 }
 ```
 
-`roll.BeforeRoll`, `roll.ModifyRoll`, `roll.AfterRoll` are **function types** (`func(ctx *roll.Context)`). The resolver collects the returned functions from all features and invokes them against the roll context in priority order.
+`roll.BeforeRoll`, `roll.ModifyRoll`, `roll.AfterRoll` are **function types** (`func(ctx *roll.Context)`). The resolver collects the returned functions from all features and invokes them against the roll context in feature-list order.
 
 `hooks.RollContext` is the shared context passed to all three hook methods:
 
@@ -129,5 +165,4 @@ Each hook category gets its own context type:
 ## What Is Missing
 
 - `OnRest` and `OnKill` hooks are defined and implemented by some features but not yet triggered from the game loop.
-- `BeforeRoll`/`ModifyRoll`/`AfterRoll` caches exist in the feature manager but are not dispatched from the attack or spell resolvers yet.
 - `OnTurnEnd` is not dispatched by the game server turn loop.

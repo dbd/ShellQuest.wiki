@@ -45,7 +45,7 @@ The turn loop calls `runCombatTurn` or `runExplorationTurn` based on mode, then 
 
 ### collectReactions
 
-Iterates turn order, checking each actor's `ReactionHooks()` and `rules.CanReact`. For player actors it pushes an `EventReaction` to the events channel before blocking on `NextIntent`. For AI actors it calls `ctrl.React` directly. The same `ControllerCtx` callback pattern applies to both.
+Iterates turn order, checking each actor's `hooks.Of[hooks.Reaction](actor.Hooks())` and `rules.CanReact`. For player actors it pushes an `EventReaction` to the events channel before blocking on `NextIntent`. For AI actors it calls `ctrl.React` directly. The same `ControllerCtx` callback pattern applies to both.
 
 ### Event Loop (goroutine)
 

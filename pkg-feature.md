@@ -21,12 +21,11 @@ type Feature interface {
     Type()     types.FeatureKey
     ID()       types.FeatureInstanceID
     Name()     string
-    Priority() int
     types.Saveable // ToParams() types.Params
 }
 ```
 
-`Priority()` determines dispatch order when multiple features implement the same hook (higher runs first). Hook interfaces are additive — a feature implements whichever it needs.
+Hook interfaces are additive — a feature implements whichever it needs, and declares each one with a compile-time assertion beside its type (`var _ hooks.ModifyAC = (*UnarmoredDefense)(nil)`). Dispatch follows feature-list order; there is no priority.
 
 Every feature is saveable; forgetting `ToParams` is a compile error. Stateless features still save `id` (and `class` where they have one). `Weapon` and `Armor` have an `id`-only `ToParams` but are never saved — they are derived from the equipped item.
 
@@ -34,9 +33,7 @@ Every feature is saveable; forgetting `ToParams` is a compile error. Stateless f
 
 ## Manager
 
-The feature manager holds the canonical `All []Feature` slice plus pre-indexed hook caches (one slice per hook interface). Caches are rebuilt on every `Add` or `Remove` via type assertions — no per-dispatch assertion overhead.
-
-Key methods beyond the hook accessors: `Has(id)` by instance ID, `HasType(key)` by feature key, `Get(id)`, `Remove(id) bool`, `Rebuild()`, `All()`. Caches are never serialized; they are reconstructed on load by re-adding each feature from the `All` slice.
+The feature manager holds an ordered list of features and nothing else: `Add(f)`, `Remove(id) bool`, `Has(id)` by instance ID, `HasType(key)` by feature key, `Get(id)`, `All()`. It has no hook index. Resolvers discover hooks with `hooks.Of` over `actor.Hooks()` (see [Hooks](pkg-hooks.md#discovery-ofgo)).
 
 ---
 
@@ -57,7 +54,7 @@ The class, species and effect packages register each feature from a spec whose `
 
 ## Hook Categories and Dispatch Points
 
-Features implement one or more of the following hook interfaces. The manager pre-indexes all features by interface so resolvers access the correct slice directly.
+Features implement one or more of the following hook interfaces. Each dispatch site filters the actor's hooks with `hooks.Of[hooks.X](hs)`, where `hs` is fetched once per actor per flow.
 
 ### Combat Hooks — dispatched from `resolve/utils.go`
 
@@ -73,11 +70,11 @@ Features implement one or more of the following hook interfaces. The manager pre
 
 **`AfterDamage`** — dispatched via `executeAfterDamage` after final damage is calculated.
 
-**`ConcentrationCheck`** — dispatched from `rollDamage` via `target.ConcentrationHook()` when the target is concentrating. The feature sets the Constitution save modifier on `*ConcentrationCheckCtx`. If the check fails, `rollDamage` appends an `ExpireEffect` event.
+**`ConcentrationCheck`** — dispatched from `rollDamage` over `hooks.Of[hooks.ConcentrationCheck](targetHooks)`. At most one matches, because `effect.Manager` allows one concentration effect. The feature sets the Constitution save modifier on `*ConcentrationCheckCtx`. If the check fails, `rollDamage` appends an `ExpireEffect` event.
 
 ### Roll Hooks — dispatched via `newRollContext` in `resolve/utils.go`
 
-**`BeforeRoll` / `ModifyRoll` / `AfterRoll`** — collected during `newRollContext` by iterating each actor's hook caches and calling the hook method with a `*hooks.RollContext`. The returned `roll.BeforeRoll`, `roll.ModifyRoll`, `roll.AfterRoll` function values are appended to `roll.Context.BeforeHooks`, `ModifyHooks`, `AfterHooks`. `RollD20()` invokes them in order within the roll itself.
+**`BeforeRoll` / `ModifyRoll` / `AfterRoll`** — collected during `newRollContext` by filtering each actor's `Hooks()` with `hooks.Of` and calling the hook method with a `*hooks.RollContext`. The returned `roll.BeforeRoll`, `roll.ModifyRoll`, `roll.AfterRoll` function values are appended to `roll.Context.BeforeHooks`, `ModifyHooks`, `AfterHooks`. `RollD20()` invokes them in order within the roll itself.
 
 `hooks.RollContext` carries:
 - `RollCtx *roll.Context` — the in-progress roll; features call `rctx.SetAdvantage()`, `rctx.AddFlatBonus()`, `rctx.Reroll()`, etc.
@@ -88,9 +85,9 @@ The `RerolledTrigger` string on `roll.Context` prevents a feature from prompting
 
 ### Turn Hooks — dispatched from `ResolveEndTurnIntent`
 
-**`OnTurnEnd`** — dispatched via `actor.OnTurnEndHooks()` in `ResolveEndTurnIntent`. Example: Raging's dispel check fires here.
+**`OnTurnEnd`** — dispatched via `hooks.Of[hooks.OnTurnEnd]` in `ResolveEndTurnIntent`. Nothing implements it yet.
 
-**`Dispel`** — dispatched via `actor.DispelHooks()` in `ResolveEndTurnIntent`. Returns a `DispelResult`; if `FeatureInstanceID` is set, the resolver appends an `ExpireEffect` event.
+**`Dispel`** — dispatched via `hooks.Of[hooks.Dispel]` in `ResolveEndTurnIntent`. Example: Raging's maintenance check fires here. Returns a `DispelResult`; if `FeatureInstanceID` is set, the resolver appends an `ExpireEffect` event.
 
 **`ModifyTurnBudget`** — dispatched when computing available actions. Can grant extra actions.
 
@@ -140,10 +137,10 @@ Effect-spawned features implement the same hook interfaces as any other feature.
 
 ## What Is Missing
 
-- **`OnTurnStart`** — the interface, manager cache, and `actor.OnTurnStartHooks()` all exist but nothing dispatches them; `reduceTurnStarted` does not call them.
-- **`BeforeAction` / `AfterAction`** — defined in interfaces and cached by the manager but dispatched nowhere.
+- **`OnTurnStart`** — the interface exists but nothing dispatches it; `reduceTurnStarted` does not call it.
+- **`BeforeAction` / `AfterAction`** — defined in interfaces but dispatched nowhere.
 - **`OnRest`** — several features implement it (Rage, Second Wind, Action Surge reset uses here) but no rest intent or game-loop trigger exists yet.
-- **`OnKill`** — defined and cached but not dispatched after `ActorDied`.
+- **`OnKill`** — defined but not dispatched after `ActorDied`.
 - **Most condition features** — Charmed, Frightened, Poisoned, Restrained, etc. have no `FeatureTypeKeyForEffect` mapping and no feature implementations.
 
 ---

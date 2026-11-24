@@ -138,7 +138,7 @@ internal/
     targeting/    // TargetMode, TargetSpec, Filter, Relation
 
     hooks/        // Hook interfaces only; never imports state; receives pre-computed values
-    feature/      // Feature interface, Manager (pre-indexed hook caches), Registry; class/ and effects/ subdirs
+    feature/      // Feature interface, Manager (ordered feature list), Registry; class/ and effects/ subdirs
     effect/       // Effect Manager, FeatureTypeKeyForEffect mapping
 
     world/        // World struct, tiles, LOS, A* pathfinding, spatial queries; Space (flood-fill, wall distances)
@@ -227,38 +227,24 @@ Each `Actor` contains:
 - Inventory/equipment references
 - `knownSpells map[SpellKey]SpellSpec` — per-actor spell copies with `Prepared` state; reduces to `map[SpellKey]bool` on save
 - `concentrating SpellKey` — active concentration spell; zero value means none
-- `features feature.Manager` — active feature instances with pre-indexed hook caches
+- `features feature.Manager` — active feature instances, in order
 - `effects effect.Manager` — active effect instances with lifecycle caches
 
 `State` does NOT contain behavior.
 
 ### feature.Manager
 
-`feature.Manager` is an interface holding all active feature instances with pre-indexed hook caches for performance:
+`feature.Manager` is an interface holding the actor's active feature instances as an ordered list:
 
 ```
 Manager interface {
-    Add(f Feature); Remove(id) bool; Has(id) bool; Get(id) (Feature, bool); Rebuild()
+    Add(f Feature); Remove(id) bool
+    Has(id) bool; HasType(key) bool; Get(id) (Feature, bool)
     All() []Feature
-    // action
-    BeforeActionHooks() []hooks.BeforeAction; AfterActionHooks() []hooks.AfterAction
-    // attack
-    BeforeAttackHooks() []hooks.BeforeAttack; OnHitHooks() []hooks.OnHit
-    BeforeDamageHooks() []hooks.BeforeDamage; AfterDamageHooks() []hooks.AfterDamage
-    ModifyAttackingDamageHooks() []hooks.ModifyAttackingDamage
-    ModifyIncomingDamageHooks() []hooks.ModifyIncomingDamage
-    // turn
-    OnTurnStartHooks() []hooks.OnTurnStart; OnTurnEndHooks() []hooks.OnTurnEnd
-    ModifyTurnBudgetHooks() []hooks.ModifyTurnBudget
-    // targeting / activation / reaction
-    BeforeTargetHooks() []hooks.BeforeTarget
-    ActivatablesHooks() []hooks.Activatable; ReactionHooks() []hooks.Reaction
-    // roll
-    BeforeRollHooks() []hooks.BeforeRoll; ModifyRollHooks() []hooks.ModifyRoll; AfterRollHooks() []hooks.AfterRoll
 }
 ```
 
-The concrete `manager` struct pre-indexes features by hook interface on every `Add`/`Remove` via `Rebuild()`. Caches are derived state — never serialized.
+The manager has no hook index. Resolvers fetch an actor's providers once with `hs := actor.Hooks()` (a fresh `[]hooks.Feature`) and filter by type at each dispatch site with `hooks.Of[hooks.X](hs)`. Adding a hook touches only the hook interface, the implementing feature (plus its `var _ hooks.X = (*F)(nil)` assertion) and the dispatch site.
 
 ### effect.Manager
 
@@ -285,7 +271,7 @@ Manager interface {
 
 ### Feature Instance Data
 
-Each concrete feature struct carries only simple-type instance data relevant to its behavior. All features expose the `feature.Feature` interface (`ID()`, `Type()`, `Name()`, `Priority()`, `ToParams()`). `Feature` embeds `types.Saveable`, so every feature is saveable — a feature with no state still saves its `id` (and `class` where it has one). Additional per-feature fields (e.g. `uses int`, `classKey ClassKey`) live on the concrete struct.
+Each concrete feature struct carries only simple-type instance data relevant to its behavior. All features expose the `feature.Feature` interface (`ID()`, `Type()`, `Name()`, `ToParams()`). `Feature` embeds `types.Saveable`, so every feature is saveable — a feature with no state still saves its `id` (and `class` where it has one). Additional per-feature fields (e.g. `uses int`, `classKey ClassKey`) live on the concrete struct.
 
 Features are constructed through the registry as `NewX(ctx feature.Ctx)`, where `Ctx{OwnerID, ClassKey, ID}` carries creation context: the owning actor, the class that granted the feature (set by `GrantFeature.ClassKey` / `ApplyEffect.ClassKey`), and the instance ID to reuse on load (`Ctx.InstanceID()` allocates a new ID when it is zero). The factory applies ctx first, then saved params; saved params win. Class-scoped features read their level with `actor.ClassLevel(f.classKey)`, never a hardcoded class.
 
@@ -504,9 +490,9 @@ The reaction dispatch loop (steps 9–11) lives in `game/server.go` (`processEve
 Reactions are **event-driven response windows**, not pipeline interrupts.
 
 - After each domain event is reduced, `Server.processEvents` calls `reactionCtxFor(ev)` to check whether the event opens a reaction window (`Attack` → `TriggerAfterAttack`; `DealDamage` → `TriggerAfterDamage`; `Move` → `TriggerAfterMove`)
-- `Server.collectReactions` then iterates all actors, checks `ReactionHooks()` and `rules.CanReact`, and collects eligible reactions
+- `Server.collectReactions` then iterates all actors, checks `hooks.Of[hooks.Reaction](actor.Hooks())` and `rules.CanReact`, and collects eligible reactions
 - All reactions — player and AI — are delivered through the same `ControllerCtx` callback route: `ctrl.React(ctx, turn, rctx)` calls `ctx.NextIntent()` to get the chosen reaction intent, then `ctx.Emit(i)` and `ctx.Done()`
-- Each collected reaction is routed through `game.Route(IntentReact)` → `ResolveReactIntent`, which dispatches `ReactionHooks`, then emits `Negate` or attack events
+- Each collected reaction is routed through `game.Route(IntentReact)` → `ResolveReactIntent`, which dispatches `hooks.Of[hooks.Reaction]`, then emits `Negate` or attack events
 - Returned reaction events are prepended to the processing stack so they are applied before the next pending event
 
 ---
@@ -867,7 +853,7 @@ If something does not fit this model, fix the model.
 - **Reducer** — state transition
 - **Feature** — behavior provider; implements hook interfaces
 - **Effect** — lifecycle state; spawns features when applied
-- **feature.Manager** — actor's active features with pre-indexed hook caches (formerly called FeatureSet in design notes)
+- **feature.Manager** — actor's active features as an ordered list; hooks are found with `hooks.Of` (formerly called FeatureSet in design notes)
 - **EffectManager** — actor's active effects with lifecycle caches
 - **Hook** — interface implemented by features for pipeline dispatch
 - **Game** — `internal/game.Game`; owns global state, turn order, and orchestrates the game loop
