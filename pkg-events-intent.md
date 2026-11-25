@@ -14,7 +14,7 @@ These two packages define the domain pipeline's input and output types. Intents 
 
 | System | Type | Purpose | Mechanism |
 |--------|------|---------|-----------|
-| Domain events | `events.Event` | State changes, reaction windows | Returned by resolver as `[]events.Event`; applied via `state.Reduce` |
+| Domain events | `events.Event` | State changes, reaction windows, `OnEvent` observers | Returned by resolver as `[]events.Event`; applied via `state.Reduce`, which then passes each event to every `OnEvent` feature |
 | Trace events | `trace.Event` | UI log, debug output | Emitted through `trace.Sink`; never affect state |
 
 A resolver call can do both: return `[]events.Event` and log to `Sink`. These are orthogonal.
@@ -31,7 +31,7 @@ All events implement `Event` (a single `EventKind() string` method). The kind st
 - `HealDamage` — HP restored to an actor; reducer adjusts HP.
 - `HitPointsChanged` — net HP delta and resulting total after damage or healing.
 - `ActorDied` — actor's HP reached zero; reducer awards XP to living hostile actors via `XpGained` events.
-- `Targeted` — an actor was targeted by an attack or spell; used to update `LastTargeterID`.
+- `Targeted` — an actor was targeted by an attack or spell. The attack and spell resolvers emit it; nothing reads it today.
 - `SavingThrow` — records a saving throw outcome (stat, DC, roll, total, success).
 
 **Effects:** `ApplyEffect`, `ExpireEffect`, `TickEffects` (end-of-turn signal that drives `effect.Manager.Tick()`).
@@ -42,7 +42,7 @@ All events implement `Event` (a single `EventKind() string` method). The kind st
 
 **Spells:** `SpellCast` (actor, spell key, slot level), `SpellSlotUsed` (actor, spell key, slot level; emitted even for cantrips with `SlotLevel=0` for future tracking).
 
-**Items:** `EquipItem`, `UnequipItem`, `DisposeItem`, `GrantItem`.
+**Items:** `EquipItem`, `UnequipItem`, `DisposeItem`, `GrantItem`. `EquipItem` and `UnequipItem` carry `TargetID` and the item itself (`Item types.Item`), not just its ID, so `OnEvent` observers can inspect what was equipped (README Invariant 5 carve-out). Reducers still look the item up in the actor's inventory by `Item.ID()`.
 
 **Turn:** `TurnStarted`, `TurnEnded`, `TurnBudgetSpent` (carries `ActionCost` and optional distance).
 
@@ -64,7 +64,7 @@ All intents implement `Intent` (a single `Name() string` method for logging).
 - `IntentEquip` — actor ID + item instance ID.
 - `IntentUnequip` — actor ID + item instance ID.
 - `IntentReact` — all IDs and positions needed for reaction resolution, trigger type, and chosen feature.
-- `IntentEndTurn` — closes the turn; emits `TurnEnded` + `TickEffects`.
+- `IntentEndTurn` — `TargetActorID` only; closes the turn and emits `TurnEnded` + `TickEffects`. The server pins it to the current actor; turn facts come from the actor's `TurnBudget`, not the intent.
 - `IntentReroll` — player's response to an `EventReroll` prompt; carries `Accepted bool`.
 
 **Used internally by resolvers (not routed directly):**

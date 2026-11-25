@@ -34,10 +34,10 @@ The turn loop calls `runCombatTurn` or `runExplorationTurn` based on mode, then 
    - `Emit` captures the intent into a local variable.
    - `NextIntent` blocks on `s.playerInputs[actor]` (player) or is never called (AI, which calls `Emit` directly in `Act`).
 2. Call `ctrl.Act(cctx, tctx)` — works identically for AI and player; no separate path.
-3. If the emitted intent is `IntentEndTurn`, replace it with `newEndTurnIntent` (which enriches it with `Attacked`, `Moved`, `Targeted` flags from turn state).
+3. `endTurnFor(actor, emitted)` pins an emitted `IntentEndTurn` to the current actor (`IntentEndTurn{TargetActorID: actor}`), so a controller can't end someone else's turn. The intent carries no turn flags: `ResolveEndTurnIntent` reads the actor's `TurnBudget`.
 4. Route the intent to get events; call `processEvents`.
-5. Scan returned events: `TurnEnded` → call `AdvanceTurn` and return; `Targeted` → update `LastTargeterID` in `TurnCtx`.
-6. `runExplorationTurn` additionally watches for `events.Attack` → calls `EndExploration` + `StartCombat` to transition into combat mode.
+5. Scan returned events: `TurnEnded` → call `AdvanceTurn` and return.
+6. `runExplorationTurn` additionally watches for `events.Attack` → calls `EndExploration` + `StartCombat` and returns, so the outer loop runs the first combat turn. The interrupted exploration turn gets no `TurnEnded`, so no `Dispel` runs for it.
 
 ### processEvents
 
@@ -80,6 +80,8 @@ Commands flow client → server; server events flow server → client. In-proces
 
 `Snapshot` contains: `Actors` map (name, HP, dead, groups, equipped weapon/armor), `Mode`, `CombatSnapshot` (order, current actor, round), `ExplorationSnapshot` (order, current), `WorldSnapshot` (world spec + actor positions), and `LogEvents` (trace events drained from `CaptureSink` each turn filtered by `SendToBridge()`).
 
+Each actor's `ActivateableFeatures` lists only the activatables that pass `resolve.CanActivate` (turn budget, then the feature's `CanActivate`). An option the resolver would reject is hidden, not shown and then failed: while raging only Extend Rage is listed, and once the Bonus Action is spent neither is.
+
 Snapshots are built under `sync.RWMutex` and cached in `s.snap`.
 
 ---
@@ -90,7 +92,7 @@ Two modes: `CombatMode` and `ExplorationMode`.
 
 `checkTransition()` is called after each turn. If in `CombatMode` and all hostile actors are dead, it transitions to `ExplorationMode`.
 
-Exploration → combat transition happens inside `runExplorationTurn`: when an `events.Attack` event is returned by the resolver, the server calls `EndExploration` + `StartCombat` with all combatants.
+Exploration → combat transition happens inside `runExplorationTurn`: when an `events.Attack` event is returned by the resolver, the server calls `EndExploration` + `StartCombat` with all combatants, then returns.
 
 `allEnemies()` uses `rules.IsHostile` for faction checks.
 
@@ -98,13 +100,13 @@ Exploration → combat transition happens inside `runExplorationTurn`: when an `
 
 ## Turn Management (`turn.go`)
 
-In combat mode, `AdvanceTurn()` increments an index into the initiative order; wrapping back to 0 increments the round counter and emits `TurnStarted`. In exploration mode, it wraps an index across all actors with no round counter.
+In combat mode, `AdvanceTurn()` increments an index into the initiative order, wrapping back to 0 increments the round counter, and applies `TurnStarted` for the new current actor (`TurnNumber` is the round). In exploration mode, it wraps an index across all actors with no round counter and applies `TurnStarted` the same way.
 
 ---
 
 ## Apply and Route (`apply.go`, `route.go`)
 
-`Apply(events)` iterates the slice and calls `state.Reduce(g.state, e)` for each event.
+`Apply(events)` works through a queue, calling `state.Reduce(g.state, e)` for each event and prepending the follow-ups it returns (from reducers and `OnEvent` observers), so they apply before the rest of the batch.
 
 `Route(intent)` calls `resolve.Route(g.resolveCtx(), intent)` and returns the events without applying them. The intent→resolver switch lives in `resolve` (see `pkg-resolve.md`); `game` owns everything about when to route and what happens to the events: `Apply`, reaction windows in `processEvents`, turn order and save boundaries. Unknown intents return `resolve.ErrUnknownIntent`.
 
@@ -112,9 +114,11 @@ In combat mode, `AdvanceTurn()` increments an index into the initiative order; w
 
 ## Exploration and Combat State (`exploration.go`, `combat.go`)
 
-`StartCombat` calls `roll.SortedInititiave` to establish turn order, sets `g.mode = CombatMode`.
+`StartCombat` calls `roll.SortedInititiave` to establish turn order, sets `g.mode = CombatMode`, and applies `TurnStarted{TurnNumber: 1}` for the first actor in the order.
 
-`StartExploration` calls `roll.SortedInititiave`, sets `g.mode = ExplorationMode`. Called automatically when transitioning out of combat.
+`StartExploration` calls `roll.SortedInititiave`, sets `g.mode = ExplorationMode`, and applies `TurnStarted` for the first actor. Called automatically when transitioning out of combat.
+
+A mode transition starts a new turn, so the first actor's budget resets and observers such as `Raging` see the turn start. Only the first actor's turn starts; everyone else's starts when `AdvanceTurn` reaches them. Loading never calls these (mode and order restore from `Game` params), so a load doesn't start a turn.
 
 Both `EndCombat` and `EndExploration` are stubs with no cleanup logic yet.
 
@@ -129,13 +133,12 @@ Both `EndCombat` and `EndExploration` are stubs with no cleanup logic yet.
 ## What Is Missing
 
 - **`EndCombat` / `EndExploration`** — stubs; no cleanup logic.
-- **`OnTurnEnd` dispatch** — needed for Raging dispel and other end-of-turn features.
 - **Concentration check dispatch** — `DealDamage` events against a concentrating actor should trigger `ConcentrationCheck`.
+- **`NewGame` with no `Sink`** — panics on the first trace emit, because `MultiSink` holds the nil sink. Tests pass `trace.NopSink{}`.
 
 ---
 
 ## Next Steps
 
-- Dispatch `OnTurnEnd` hooks from the turn loop.
 - Implement `EndCombat` with state cleanup (reset reactions, clear concentration, etc.).
 - Wire concentration check after `DealDamage` reduction when the target is concentrating.

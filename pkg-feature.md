@@ -41,9 +41,10 @@ The feature manager holds an ordered list of features and nothing else: `Add(f)`
 
 The feature registry (`Registry`) maps `types.FeatureKey` to a `Factory func(params map[string]any, ctx Ctx) (Feature, error)`. `NewWithParams(key, params, ctx)` creates a feature instance from a key and optional params map — used by reducers to spawn features without knowing concrete types. Every call returns a fresh instance.
 
-`Ctx{OwnerID, ClassKey, ID}` is the creation context:
+`Ctx{OwnerID, ClassKey, CastInstanceID, ID}` is the creation context:
 - `OwnerID` — the actor that owns the feature.
 - `ClassKey` — the class that granted it, carried on `GrantFeature.ClassKey` and `ApplyEffect.ClassKey` (and from there on `IntentEffect.ClassKey`, so an effect feature like Raging inherits Rage's class). Class-scoped features use it for `actor.ClassLevel(f.classKey)`.
+- `CastInstanceID` — the spell cast that spawned it, carried on `ApplyEffect.CastInstanceID`. `Concentrating` takes it from here, so it always matches its effect without anything in `FeatureParams`.
 - `ID` — the instance ID to reuse; set from `FeatureSpec.ID` on load. `Ctx.InstanceID()` allocates a new ID when it is zero.
 
 The class, species and effect packages register each feature from a spec whose `newFunc` is the feature's constructor, `NewX(ctx feature.Ctx) feature.Feature`. The factory builds the instance from ctx, then applies saved params with `types.ApplyParams`; each param's `Default` is the field's current value, so a missing param keeps what ctx set and a present one wins.
@@ -89,23 +90,56 @@ The `RerolledTrigger` string on `roll.Context` prevents a feature from prompting
 
 **`Dispel`** — dispatched via `hooks.Of[hooks.Dispel]` in `ResolveEndTurnIntent`. Example: Raging's maintenance check fires here. Returns a `DispelResult`; if `FeatureInstanceID` is set, the resolver appends an `ExpireEffect` event.
 
+### Observers — dispatched from `state.Reduce`
+
+**`OnEvent`** — called with every applied event, after its reducer runs, on every actor's features. Handlers change only state the feature owns and return follow-up events; they never roll, prompt or route intents. See [Hooks](pkg-hooks) for the full rules.
+
+### Raging maintenance (SRD 5.2.1)
+
+Rage lasts until the end of the Barbarian's next turn, and each later turn extends it by an attack roll or a Bonus Action. `Raging` owns one saved flag, `extended`:
+
+- `NewRaging` sets `extended = true`, so Rage survives the turn it starts on.
+- `OnEvent`: the owner's `TurnStarted` clears it; an `Attack` by the owner sets it. Anything on other actors' turns, such as an opportunity attack, is cleared by the next `TurnStarted` before it can count.
+- `OnEvent`: the owner's `EquipItem` of Heavy armor (`items.AsArmor(ev.Item)`) returns `ExpireEffect` at once, without waiting for the end of the turn.
+- `OnEvent`: the owner's death (`ActorDied`) or the owner becoming Incapacitated returns `ExpireEffect` at once. Incapacitated is an `ApplyEffect` on the owner of any effect in `rules.ActionBlockingEffects` (Incapacitated, Paralyzed, Petrified, Stunned, Unconscious), confirmed with `ctx.Owner.HasEffect`. The check is `ownerIncapacitated` in `feature/effects/utils.go`. Dropping to 0 HP leaves you Unconscious, which is Incapacitated.
+- `Activatable` ("Extend Rage", `CostBonusAction`, no `ResourceRage`): `CanActivate` refuses while `extended` is already true; `Use` sets it.
+- `Dispel` at end of turn ends Rage when `extended` is false.
+- `Rage.CanActivate` refuses while the actor has `EffectRaging` or wears Heavy armor, so Rage and Extend Rage are never offered together.
+
+Any attack roll counts for now (hostility needs a rework), and forced saves don't extend Rage yet: `events.SavingThrow` has no source actor.
+
+### Concentrating
+
+`EffectConcentrating → FeatureConcentrating`. The feature carries the `castInstanceID` of the spell it concentrates on, from `Ctx.CastInstanceID` (saved params win on load).
+
+- `ConcentrationCheck` — the Constitution save after damage. It rolls, so it stays in the resolver (`rollDamage`), which appends `ExpireEffect{EffectConcentrating, CastInstanceID}` on a failure.
+- `OnEvent` — the owner's death or becoming Incapacitated returns `ExpireEffect{EffectConcentrating, CastInstanceID}`, through the same `ownerIncapacitated` helper `Raging` uses.
+
+Either way, expiring the concentration effect makes the reducer emit `DispelEffects{CastInstanceID}`, which expires that cast's effects on every actor.
+
+Not yet: casting a second concentration spell ending the first (casting doesn't start concentration yet), and dropping concentration voluntarily (Concentrating would become activatable).
+
 **`ModifyTurnBudget`** — dispatched when computing available actions. Can grant extra actions.
 
 ### Activation — dispatched from `ResolveActivateIntent`
 
 **`Activatable`** — four methods:
 - `ActivationSpec(actor)` — display metadata for UI/AI; no side effects.
-- `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively.
+- `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively, after the resolver has checked the cost against the turn budget.
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen.
 - `Use(ctx *UseCtx)` — called by the reducer after the `ActivateFeature` event to spend the use.
 
 `ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `LevelUpIntents`, `Log`, `Cost`, `Dispel`, `Cancel`.
+
+The snapshot lists an activatable only when `resolve.CanActivate` passes (budget, then `CanActivate`), so the UI never offers an option that would be rejected.
 
 `Dispel: true` instructs `ResolveActivateIntent` to emit `ExpireEffect` for the activating feature immediately after processing, removing it from state without waiting for end of turn. Use this for one-shot features that should disappear as soon as they are consumed (e.g. `LevelUpAvailable`).
 
 ### Class Resources
 
 Features that have limited daily uses share a resource model via `types.Resource` (`{Uses, Used}`) stored on the actor by `types.ResourceKey`. `Use()` increments `Used`; `OnRest` resets `Uses` from `rules.ResourceCapacity(key, classLevel)`. Pools are created when the class level that grants them is gained (`grantClassLevel` in `state`): a new pool starts with `Used = 0`, and each level-up raises `Uses` to the new capacity without refilling `Used`. Multiple features can share one pool. Example: `SecondWind` activation and `TacticalMind`'s `AfterRoll` reroll both draw from `ResourceSecondWind`.
+
+The feature that consumes a resource spends it directly through the actor's pool at the moment it's used, so the pool is always authoritative: Tactical Mind spends a `ResourceSecondWind` use (`Used++`) in `AfterRoll` when its reroll passes, and a later roll or prompt in the same action already sees the spend. Second Wind spends through `Use`, which the reducer calls on `ActivateFeature`. If resolution errors later, its events are dropped but the spend stays.
 
 ### Reactions — dispatched from `ResolveReactIntent`
 

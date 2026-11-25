@@ -4,7 +4,7 @@ Package: `internal/domain/state`
 
 ## Purpose
 
-The state package owns the authoritative in-memory representation of a game instance. All mutation flows through `Reduce(state, event)` — nothing outside this package calls mutation methods on `Actor` directly.
+The state package owns the authoritative in-memory representation of a game instance. Shared world state (HP, position, effect and feature lists, equipment, XP) changes only through `Reduce(state, event)` — nothing outside this package calls mutation methods on `Actor` directly. State owned by a single feature (such as `Raging.extended`) and resource pools change through the owning or consuming feature; see README Invariant 1.
 
 ---
 
@@ -45,9 +45,18 @@ Because loading runs steps 2 and 3 too, each must skip what is already present (
 
 ## Reducer Architecture
 
-`Reduce(s *State, e events.Event)` is a type-switch over every domain event type, delegating to a `reduceXxx` function in one of the `reduce_*.go` files. The key reducers:
+`Reduce(s *State, e events.Event) []events.Event` runs two passes and returns their follow-up events:
 
-**`reduceApplyEffect`** — the Effect → Feature bootstrap. When an `ApplyEffect` arrives, it consults `effect.FeatureTypeKeyForEffect` to determine whether a behavior feature should be spawned alongside the effect. If so, it constructs the feature via the registry with `Ctx{OwnerID, ClassKey: ev.ClassKey}`, adds it with its `EffectSrcID` linked, and adds the effect. This is how `EffectRaging → FeatureRaging` works.
+1. `reduceEvent` — a type-switch over every domain event type, delegating to a `reduceXxx` function in one of the `reduce_*.go` files.
+2. `observe` — calls `OnEvent` on every actor's features (`hooks.Of[hooks.OnEvent](a.Hooks())`). Actors are visited in ascending `ActorID` order (`State.Actors` is a map, so the keys are sorted) and features in feature-list order.
+
+The returned slice is the reducer's follow-ups first, then each observer's in dispatch order. `game.Apply` prepends them to its queue, so they apply before the rest of the batch. Observers see every event, including events about other actors, and filter by owner themselves.
+
+The key reducers:
+
+**`reduceApplyEffect`** — the Effect → Feature bootstrap. When an `ApplyEffect` arrives, it consults `effect.FeatureTypeKeyForEffect` to determine whether a behavior feature should be spawned alongside the effect. If so, it constructs the feature via the registry with `Ctx{OwnerID, ClassKey: ev.ClassKey, CastInstanceID: ev.CastInstanceID}`, adds it with its `EffectSrcID` linked, and adds the effect. This is how `EffectRaging → FeatureRaging` works.
+
+**`reduceExpireEffect` / `reduceDispelEffects`** — expiring `EffectConcentrating` returns `DispelEffects{CastInstanceID}`, which returns an `ExpireEffect` for every effect from that cast on every actor. `DispelEffects` with cast ID 0 does nothing: 0 marks every effect that didn't come from a spell.
 
 **`reduceTickEffects`** — called by the `TickEffects` event (emitted at end of turn). Calls `actor.tickEffects()` to advance durations and get expired effects, then for each expired effect removes any associated feature and the effect itself.
 
@@ -59,7 +68,7 @@ Because loading runs steps 2 and 3 too, each must skip what is already present (
 
 **`reduceMove`** — calls `s.World.PlaceActor` (positions live on the world, not the actor).
 
-**`reduceEquipItem`** — calls `equipItem`: looks up the item in inventory, spawns a weapon or armor feature, sets the item's granted-feature reference, and links the item on the corresponding `ActorEquipment` field (`Weapon` or `Armor`).
+**`reduceEquipItem`** — calls `equipItem` with `ev.Item.ID()`: looks up the item in the actor's own inventory, spawns a weapon or armor feature, sets the item's granted-feature reference, and links the item on the corresponding `ActorEquipment` field (`Weapon` or `Armor`). A nil `ev.Item`, or an item not in the inventory, does nothing. `reduceUnequipItem` mirrors it.
 
 **`reduceGrantFeature`** — looks up the feature factory by `ev.Key`, constructs it via the registry with any supplied `ev.Params` and `Ctx{OwnerID: ev.TargetID, ClassKey: ev.ClassKey}`, and adds it to the actor. Used for level-up grants and any other unconditional feature additions.
 

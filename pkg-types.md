@@ -26,7 +26,13 @@ Typed `uint64` IDs for every entity kind: `ActorID`, `AreaID`, `FeatureInstanceI
 
 ### Tags (`tags.go`)
 
-`Tags` is a `map[reflect.Type]Tag` used to attach typed metadata to intents, contexts, and events. Tag types include `DamageType`, `WeaponCategory`, `ArmorCategory`, `WeaponMastery`, etc.
+`Tags` is a `map[Tag]bool` set used to attach typed metadata to items, effects, intents and contexts. `Tag` is any type with `String() string`.
+
+Every tag type is a string type whose value is its key, and `String()` returns that key: `DamageType` (`tag.damage.*`), `WeaponSkill` (`tag.weapon.*`), `AttackType` (`tag.attack.*`), `ItemCategory` (`tag.item.category.*`), `WeaponCategory` (`tag.weapon.category.*`), `WeaponMastery` (`tag.weapon.mastery.*`), `ArmorCategory` (`tag.armor.category.*`), `Skill` (`tag.skill.*`), `SavingThrowProficiency` (`tag.saving_throw.*`) and `Tool` (`tag.tool.*`). Dots separate levels; underscores only join words inside one name (`tag.attack.direct_damage`).
+
+`TagFromString(key)` returns the tag for a key, or nil. It reads `tagsByKey`, built from a list of every tag constant. `TestTagFromString_RoundTripsEveryConstant` parses the package source, so a new tag constant missing from that list, or two constants sharing a key, fails the test.
+
+`String()` is the key, not a display name. Display names (a `Name()` method) are not added yet, so the UI shows raw keys for item categories.
 
 ### Effects (`effect.go`)
 

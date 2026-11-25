@@ -19,7 +19,8 @@ The roll package provides d20 resolution primitives and initiative sorting, shar
 The resolve package defines its own minimal actor interfaces to avoid depending on `*state.Actor` directly:
 
 - **`Combatant`** — extends `types.Combatant` with `Hooks()`, equipment/inventory queries, and `rules.Equipper`. Used by attack and damage resolution.
-- **`Activator`** — extends `types.Progressor` with `Hooks()`. Used by feature activation.
+- **`Activator`** — embeds `hooks.ActivationActor` and `hooks.TurnActor`, plus `Stats()`, `TurnBudget()`, `HasAnyEffect()` and `Hooks()`. Used by feature activation and by `CanActivate`.
+- **`TurnEnder`** — `types.ActorIdentity`, `hooks.TurnActor`, `TurnBudget()` and `Hooks()`. Used by `ResolveEndTurnIntent`.
 - **`Hoarder`** — extends `types.ActorIdentity` with `Equipment()` and `Inventory()`. Used for equip/inventory queries.
 - **`Reactor`** — extends `types.ActorIdentity` with `Hooks()`, `HasEffect()`, and `TurnBudget()`. Used by reaction resolution.
 
@@ -97,10 +98,19 @@ Pipeline for activating a feature (e.g. Rage, Second Wind, Level Up):
 
 1. Actor lookup via `ActivatorLookup`.
 2. Find `Activatable` by `FeatureInstanceID` in `hooks.Of[hooks.Activatable](actor.Hooks())`.
-3. Wire the actor's controller (via `ControllerLookup`) as `Prompter` on `ActivationCtx` — features that need player input (e.g. class choice on level-up) call `ctx.Prompter.Prompt()`.
-4. Call `CanActivate(ctx)` — if error, return error with no events.
+3. Call `resolve.CanActivate(actor, activatable)` — if error, return error with no events.
+4. Build the `ActivationCtx` (`TurnCtx` from the actor's `TurnBudget`, RNG) and wire the actor's controller (via `ControllerLookup`) as `Prompter` — features that need player input (e.g. class choice on level-up) call `ctx.Prompter.Prompt()`.
 5. Call `Activate(ctx)` — pure; returns `ActivationResult`.
 6. Build events: `TurnBudgetSpent`, `ActivateFeature`, `ApplyEffect` for each effect, `HealDamage` for each heal, `ClassLevelGained` for each `LevelUpIntent` (rolling `hitDie + CON modifier`, floor 1), and if `result.Dispel` is true, `ExpireEffect{SpawnedFeatureID: feat.ID()}` to immediately remove the activating feature from state.
+
+### CanActivate
+
+`CanActivate(actor Activator, a hooks.Activatable) error` is the single availability check, used by the resolver and by `game`'s snapshot:
+
+1. **Budget:** `rules.CanPay(actor, a.ActivationSpec(actor).Cost)` maps Action, Bonus Action, Reaction and Attack to `HasAction` / `HasBonusAct` / `HasReaction` / `HasAttack`. Free and unset costs always pass. Fails with "cannot activate: cost … not available this turn".
+2. **Feature:** the feature's own `CanActivate`, with the same `ActivationCtx` the resolver builds.
+
+It takes no `Ctx`: it neither rolls nor prompts. Because of the budget check, a second Bonus Action activation in one turn (Second Wind twice, or Rage then Extend Rage) is rejected.
 
 ---
 
@@ -115,6 +125,8 @@ Validates that the target position is adjacent (Chebyshev distance ≤ 1), then 
 `ResolveEquipIntent` looks up the actor via `HoarderLookup`, validates the item is in inventory, unequips the current weapon or armor if one is already equipped, then emits `EquipItem`.
 
 `ResolveUnequipIntent` validates the item is currently equipped, then emits `UnequipItem`.
+
+Both events carry the item itself (`Item types.Item`), taken from the inventory the resolver just validated; for a swap, the `UnequipItem` carries the currently equipped item. Observers read it with `items.AsArmor` / `items.AsWeapon`.
 
 ---
 
@@ -132,7 +144,7 @@ Dispatches reaction hooks for the reacting actor:
 
 ## ResolveEndTurnIntent (`turn.go`)
 
-Emits `events.TurnEnded` and `events.TickEffects`. No lookups or dice rolls.
+Looks up the actor via `TurnEnderLookup` and builds `hooks.TurnCtx` from its `TurnBudget` (`UsedAttack`, `UsedMovement`); the intent carries only `TargetActorID`. Emits `events.TurnEnded` and `events.TickEffects`, dispatches `OnTurnEnd`, then `Dispel`, and appends an `ExpireEffect` for each `DispelResult` with a feature ID. No dice rolls.
 
 ---
 

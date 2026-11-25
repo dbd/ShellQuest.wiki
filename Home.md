@@ -18,18 +18,24 @@ This document defines the **authoritative architecture** for the project. All ne
 
 # Non-Negotiable Invariants
 
-## 1) State Changes Only Through Events and Reducers
+## 1) Every Piece of State Has One Mutation Path
 
-The authoritative world state is `domain/state.State`.
+The authoritative world state is `domain/state.State`. Each piece of state has exactly one way to change, chosen by who owns it.
 
-The only legal mutation path:
+**Shared world state** — HP, position, an actor's effect and feature lists, equipment, inventory, XP — changes only through events and reducers:
 
 ```
 Resolve(Intent) -> []Event
-Reduce(State, Event) -> State
+Reduce(State, Event) -> []Event   // follow-ups, applied before the rest of the batch
 ```
 
-No other package may mutate state.
+No package outside `state` may mutate it.
+
+**State owned by one feature** — a value only that feature reads and writes, such as `Raging.extended` — changes through the owner's pointer. That includes from `OnEvent`, which runs inside `Reduce`. It is saved through the feature's `ToParams`.
+
+**Resources** (`types.Resource` pools on the actor, which several features may share) are spent by the consuming feature, directly through the actor's pool, at the moment they are used, so the pool is always authoritative. Tactical Mind spending `ResourceSecondWind` in `AfterRoll` is the rule, not an exception: a later roll or prompt in the same action already sees the spend. Second Wind spends through `Use`, which the reducer calls on `ActivateFeature`. The accepted cost: if resolution errors later, the events are dropped but the spend stays.
+
+Turn facts (attacked, moved this turn) are read from the actor's `TurnBudget` where they're needed, never built by the server or carried on intents.
 
 ---
 
@@ -102,7 +108,7 @@ Intents reference content by key:
 
 Resolvers look up specs via registries.
 
-Events contain IDs and values — never full objects.
+Events contain IDs and values — never full objects. One carve-out: an event may carry a domain object the resolver already validated, for `OnEvent` observers to read without another lookup (`EquipItem.Item`, `UnequipItem.Item`). Reducers still change state through the actor by ID.
 
 ---
 
@@ -273,11 +279,11 @@ Manager interface {
 
 Each concrete feature struct carries only simple-type instance data relevant to its behavior. All features expose the `feature.Feature` interface (`ID()`, `Type()`, `Name()`, `ToParams()`). `Feature` embeds `types.Saveable`, so every feature is saveable — a feature with no state still saves its `id` (and `class` where it has one). Additional per-feature fields (e.g. `uses int`, `classKey ClassKey`) live on the concrete struct.
 
-Features are constructed through the registry as `NewX(ctx feature.Ctx)`, where `Ctx{OwnerID, ClassKey, ID}` carries creation context: the owning actor, the class that granted the feature (set by `GrantFeature.ClassKey` / `ApplyEffect.ClassKey`), and the instance ID to reuse on load (`Ctx.InstanceID()` allocates a new ID when it is zero). The factory applies ctx first, then saved params; saved params win. Class-scoped features read their level with `actor.ClassLevel(f.classKey)`, never a hardcoded class.
+Features are constructed through the registry as `NewX(ctx feature.Ctx)`, where `Ctx{OwnerID, ClassKey, CastInstanceID, ID}` carries creation context: the owning actor, the class that granted the feature (set by `GrantFeature.ClassKey` / `ApplyEffect.ClassKey`), the spell cast that spawned it (`ApplyEffect.CastInstanceID`), and the instance ID to reuse on load (`Ctx.InstanceID()` allocates a new ID when it is zero). The factory applies ctx first, then saved params; saved params win. Class-scoped features read their level with `actor.ClassLevel(f.classKey)`, never a hardcoded class.
 
 Invariants:
 - No complex objects or behavior-carrying types in instance fields
-- Use counts and other mutable state are mutated via methods called by the reducer (e.g. `f.Use()` on `ActivateFeature` event), never directly by resolvers
+- State the feature owns is mutated through the feature itself: from the reducer (`f.Use()` on an `ActivateFeature` event) or from its own `OnEvent` handler. Resolvers never mutate it. Resource pools are the exception covered by Invariant 1: the consuming feature spends them when used.
 - Cross-package references are by ID only — never by holding pointers to other features or effects
 
 ---
@@ -297,9 +303,9 @@ An Intent is a request to perform an action.
 A domain event is a pipeline instruction — a validated decision about what should change.
 
 - Immutable
-- Small payload (IDs and values — never full objects or specs)
+- Small payload (IDs and values — never full objects or specs, except the validated item on `EquipItem` / `UnequipItem`; see Invariant 5)
 - Returned by resolvers as `[]events.Event`
-- Fed into `state.Reduce()` by the controller — drives all state changes
+- Fed into `state.Reduce()` by `game` — drives all shared-state changes; `Reduce` then passes each event to every `OnEvent` feature
 - Also used by the controller to open reaction windows (e.g. `events.Attack` unconditionally triggers Shield/reaction opportunities even on a miss)
 
 ### Naming Convention
@@ -376,6 +382,7 @@ Hook interfaces live in `domain/hooks`. They define the signatures the resolver 
 - The resolver builds the call context and pushes derived values into hooks
 - Only features implement hook interfaces — effects do not
 - Hook contexts that require dice rolling carry a `hooks.RNG` field (local interface: `Roll(sides int) int`). The resolver injects the concrete `rand.RNG` at construction time. Hooks never import `internal/rand` directly.
+- `OnEvent` is the one hook dispatched from `state.Reduce` rather than a resolver: every actor's `OnEvent` features see each applied event, in ascending actor-ID order, then feature-list order. Handlers are reducer code: they change only state the feature owns and return follow-up events, and never roll, prompt or route intents. An observed event is an instruction that was processed, not proof it changed anything.
 
 ---
 
@@ -389,9 +396,9 @@ May:
 - Modify resolution
 - Add damage
 - Apply effects (which may in turn spawn features)
-- React to events
+- Observe events (`OnEvent`)
 
-Must emit events instead of mutating state.
+Must emit events instead of mutating shared state; may change state they own (Invariant 1).
 Do not import `state`.
 
 ### Activatable Features
@@ -637,7 +644,7 @@ type ControllerCtx struct {
 
 Both AI and player controllers use the same `Act`/`React` + `ControllerCtx` route — there is no separate path for player intents. The difference is implementation: `AIController` computes the intent and calls `ctx.Emit` immediately; `PlayerController` calls `ctx.NextIntent()` to block until the server delivers one from the player input channel.
 
-`TurnCtx` is a read-only view (`ActorID`, `*state.State`, `*registry.Registry`, `LastTargeterID`). Controllers never mutate state; they only produce intents.
+`TurnCtx` is a read-only view (`ActorID`, `*state.State`, `*registry.Registry`). Controllers never mutate state; they only produce intents.
 
 Two implementations:
 
@@ -858,7 +865,7 @@ If something does not fit this model, fix the model.
 - **Hook** — interface implemented by features for pipeline dispatch
 - **Game** — `internal/game.Game`; owns global state, turn order, and orchestrates the game loop
 - **Controller** — `internal/domain/controller.Controller`; per-actor decision-maker; AI or player; uses `Act`/`React` + `ControllerCtx` callbacks
-- **TurnCtx** — read-only view of state passed to a Controller each turn (`ActorID`, `*state.State`, `*registry.Registry`, `LastTargeterID`)
+- **TurnCtx** — read-only view of state passed to a Controller each turn (`ActorID`, `*state.State`, `*registry.Registry`)
 - **ControllerCtx** — per-call context passed alongside TurnCtx; carries `Sink`, `Emit`, `Done`, `NextIntent` callbacks
 - **RNG** — randomness interface; only `internal/rand` implements it; injected by `game` into `resolve.Ctx`
 - **Sink** — `trace.Sink`; receives emitted trace events; injected by `game`; domain never constructs one

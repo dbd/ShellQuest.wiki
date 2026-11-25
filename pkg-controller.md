@@ -45,12 +45,13 @@ type ControllerCtx struct {
 }
 
 type TurnCtx struct {
-    ActorID        types.ActorID
-    State          *state.State
-    Registry       *registry.Registry
-    LastTargeterID types.ActorID
+    ActorID  types.ActorID
+    State    *state.State
+    Registry *registry.Registry
 }
 ```
+
+`TurnCtx` carries no per-turn bookkeeping. Turn facts that features need (attacked, moved) come from the actor's `TurnBudget` in the resolver, not from the controller or the server.
 
 Controllers call `ctx.Emit(intent)` to deliver their chosen intent, then `ctx.Done()` to signal completion. Player controllers call `ctx.NextIntent()` to block until the server delivers an intent from the player input channel.
 

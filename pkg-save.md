@@ -43,7 +43,15 @@ Returns the state and the raw `Game` params map for the caller to configure the 
 
 ### JSON Type Fixups
 
-Because Go's `encoding/json` decodes numbers as `float64` and structs as `map[string]any`, `entryToParams` re-marshals several fields back to their concrete Go types before passing them to the actor factory (`Stats`, `TurnBudget`, `[]types.Effect`, class map, feature specs, inventory specs, equipment spec). Structs without JSON tags (`FeatureSpec`, `ItemSpec`, `ActorEquipmentSpec`) are encoded with capitalized field names, so the fixups read `Type`/`ID`/`Params`, `Key`/`Params` and `Weapon`/`Armor`.
+Because Go's `encoding/json` decodes numbers as `float64` and structs as `map[string]any`, `entryToParams` re-marshals several fields back to their concrete Go types before passing them to the actor factory (`Stats`, `TurnBudget`, `[]types.Effect`, class map, feature specs, inventory specs, equipment spec, and `groups` as `[]types.GroupKey`; an unknown group key is a load error). Structs without JSON tags (`FeatureSpec`, `ItemSpec`, `ActorEquipmentSpec`) are encoded with capitalized field names, so the fixups read `Type`/`ID`/`Params`, `Key`/`Params` and `Weapon`/`Armor`.
+
+### Tags
+
+`types.Tags` is a map keyed by the `Tag` interface, which `encoding/json` can't write, so the adapter converts it on both sides. The domain knows nothing about this; it only guarantees that every tag round-trips through `String()` and `types.TagFromString`.
+
+- **Effects:** `actorToEntry` saves each effect as an `effectEntry`, which embeds `types.Effect` and shadows `GrantedProficiency` with a sorted `[]string` of tag keys.
+- **Item templates:** weapon and armor items save their `ItemTemplate` as the `"spec"` param. The adapter saves it as an `itemTemplateEntry` whose weapon and armor specs carry `Tags` as key lists. On load, `ApplyParams` (`HintItemTemplate`) replaces the registry template with the saved one, so a homebrew item keeps its own dice, AC and tags.
+- **Loading:** `entryToParams` rebuilds tags with `TagFromString`. An unknown key is an error, and `Reconstruct` fails rather than dropping the tag.
 
 ### Server Integration
 

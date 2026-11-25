@@ -71,6 +71,8 @@ All hook interfaces, including the roll hooks, embed a minimal `Feature` interfa
 
 **Reactions:** `Reaction` (see below)
 
+**Observers:** `OnEvent` (see below)
+
 **Concentration:** `ConcentrationCheck` — called when a concentrating actor takes damage; feature sets the Constitution save modifier on `*ConcentrationCheckCtx`.
 
 **Roll:** `BeforeRoll`, `ModifyRoll`, `AfterRoll` — defined in `hooks/roll.go`; see below.
@@ -122,8 +124,9 @@ Each hook category gets its own context type:
 
 - **`AttackCtx`** — attacker (`AttackerProgressor`), defender (`Combatant`), dice, hit/miss result, advantage flags, `ActionID` for correlating attack to damage events.
 - **`DamageCtx`** — attacker, defender, base damage, actual damage, damage type, natural-20 flag.
-- **`TurnCtx`** — actor identity, move points remaining, action/bonus/reaction points, turn number.
-- **`ActivationCtx`** — actor (as `Classer`), turn and action context, RNG, params map.
+- **`TurnCtx`** — actor identity, move points remaining, action/bonus/reaction points, turn number, and `UsedAttack` / `UsedMovement`. `ResolveEndTurnIntent` fills the used flags from the actor's `TurnBudget`; nothing outside the resolver builds them.
+- **`ActivationCtx`** — actor (as `ActivationActor`: `Classer` plus `HasEffect` and `EquippedArmor`), turn and action context, RNG, prompter, params map.
+- **`EventCtx`** — the observed event and the owning actor (`EventOwner`: `types.ActorIdentity` plus `HasEffect`, so a handler can confirm an effect actually landed). Add methods to `EventOwner` only when a handler needs them.
 - **`UseCtx`** — actor (as `Classer`); passed to `Use()` after the `ActivateFeature` event is applied.
 - **`ReactionCtx`** — trigger type, reactor ID, initiator ID, initiator's prior position.
 - **`RestCtx`** — actor (as `Classer`), long-rest flag.
@@ -138,11 +141,35 @@ Each hook category gets its own context type:
 
 `Activatable` is the most complex hook. Four methods:
 - `ActivationSpec(actor)` — display metadata (name, cost, target spec) for UI/AI; no side effects.
-- `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively.
+- `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively, and only after the activation's cost has passed the turn-budget check (see `resolve.CanActivate` in [Resolve](pkg-resolve)). It checks the feature's own conditions: uses left, effects present (Rage refuses while raging), armor worn (Rage refuses in Heavy armor).
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen. Must not mutate state.
 - `Use(ctx *UseCtx)` — called by the reducer after the `ActivateFeature` event to spend the use.
 
 `ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `Log`, `Cost`, `Cancel`.
+
+---
+
+## OnEvent
+
+`OnEvent` is a passive observer, not a D&D reaction. It is never offered to a controller, has no cost and isn't gated by `rules.CanReact`.
+
+```go
+type OnEvent interface {
+    Feature
+    OnEvent(ctx *EventCtx) []events.Event
+}
+```
+
+`state.Reduce` runs the event's own reducer, then calls `OnEvent` on every actor's features, so a handler sees events about other actors too and filters by `ctx.Owner`. See [State](pkg-state) for the dispatch order.
+
+Handler rules:
+- Handlers are reducer code. They may change state the feature owns, through the feature's own fields, and return follow-up events. Anything else (HP, effects, the feature list, equipment) changes only through the returned events.
+- They never roll, prompt or route intents, so an event never triggers a resolver call.
+- An observed event is an instruction that was processed, not proof that it changed anything: a reducer can do nothing without reporting it (unknown actor, item not in the inventory). When the decision depends on the outcome, read the resulting state through `ctx.Owner`. `EquipItem.Item` / `UnequipItem.Item` are the exception: the resolver validated that item against the inventory, so a handler may read it directly.
+
+Examples:
+- `Raging` clears its `extended` flag on its owner's `TurnStarted`, sets it on an `Attack` by its owner, and returns an `ExpireEffect` that ends Rage on its owner's `EquipItem` of Heavy armor, death or becoming Incapacitated.
+- `Concentrating` returns an `ExpireEffect` for its concentration on its owner's death or becoming Incapacitated. The Incapacitated check reads `ctx.Owner.HasEffect`, because an `ApplyEffect` event alone doesn't prove the effect was added.
 
 ---
 
@@ -165,4 +192,4 @@ Each hook category gets its own context type:
 ## What Is Missing
 
 - `OnRest` and `OnKill` hooks are defined and implemented by some features but not yet triggered from the game loop.
-- `OnTurnEnd` is not dispatched by the game server turn loop.
+- `OnTurnStart` is not dispatched. `OnTurnEnd` and `Dispel` are dispatched by `ResolveEndTurnIntent`.

@@ -33,7 +33,7 @@ All interfaces are satisfied by `*state.Actor` and by `testutil.Actor`.
 
 Two package-level vars define which effects block which actions:
 
-- **`ActionBlockingEffects`** — `[Incapacitated, Paralyzed, Stunned, Unconscious]`
+- **`ActionBlockingEffects`** — `[Incapacitated, Paralyzed, Petrified, Stunned, Unconscious]`: Incapacitated and every condition that includes it (SRD 5.2.1). `Raging` and `Concentrating` also end when their owner gains one (`effects.ownerIncapacitated`).
 - **`MovementBlockingEffects`** — `[Grappled, Restrained]`
 
 `Has*` predicates check these lists before comparing usage against capacity.

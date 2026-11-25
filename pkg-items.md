@@ -18,11 +18,15 @@ The `types.Item` base interface (from `internal/domain/types`) requires `Instanc
 - **`Armor`** — adds armor category, `AC()`, `Strength()` (minimum STR requirement), `Stealth()` (disadvantage flag), and `Tags()`.
 - **`Equipable`** — adds `GrantedFeature()`, `SetGrantedFeature()`, `ClearGrantedFeature()` for equipment-spawned features.
 
+`AsArmor(i types.Item) (Armor, bool)` and `AsWeapon(i types.Item) (Weapon, bool)` narrow a `types.Item` (for example `EquipItem.Item`) to the richer interface, so callers check one type instead of adding a helper per property: `if a, ok := items.AsArmor(ev.Item); ok && a.Category() == types.ArmorCategoryHeavy { … }`.
+
 ---
 
 ## Item Struct (`item.go`)
 
 `Item` wraps a `types.ItemTemplate` and generates an `ItemInstanceID` at construction time via `NewItem(spec)`. The caller modifies the template before passing it — all tags and attributes come from the template and do not change after construction. `NewWeapon` and `NewArmor` are typed constructors that validate the template before wrapping it.
+
+`WeaponItem` and `ArmorItem` save their template as the `"spec"` param (`HintItemTemplate`). On load the registry builds the item from the template for its key, then `ApplyParams` replaces it with the saved template when there is one, so an item that differs from its registered template (homebrew dice, AC or tags) comes back as saved. Plain `Item`s have no `"spec"` and always load as their template.
 
 `Item.Key()` returns the item's own `key` when one is set and otherwise falls back to the template's key. Templates are constants, so an item generated from one can carry its own key. The `"key"` param saves it, and its default is `""` so params without a key leave the fallback in place.
 

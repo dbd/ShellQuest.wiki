@@ -76,7 +76,7 @@ Some effects influence rules-level queries without going through hooks. The `rul
 ## What Is Missing
 
 - **Most condition behaviors** — Charmed, Poisoned, Frightened, Restrained, etc. have no `FeatureTypeKeyForEffect` mapping and no corresponding feature implementations.
-- **Concentration check** — `FeatureConcentrating` implements `ConcentrationCheck`, but the game loop does not yet call it when a concentrating actor takes damage.
+- **Starting concentration** — casting a spell never applies `EffectConcentrating` or allocates a `CastInstanceID` yet, so concentration only exists when something applies the effect directly. Once it exists, the damage save (`rollDamage`), death and Incapacitated end it (see [Feature](pkg-feature)).
 
 ---
 
