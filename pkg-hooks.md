@@ -122,13 +122,13 @@ type RollContext struct {
 
 Each hook category gets its own context type:
 
-- **`AttackCtx`** — attacker (`AttackerProgressor`), defender (`Combatant`), dice, hit/miss result, advantage flags, `ActionID` for correlating attack to damage events.
+- **`AttackCtx`** — attacker (`AttackerProgressor`), defender (`Combatant`), tags, RNG, the attack's `Roll` (`*roll.Context`, so `BeforeAttack` hooks such as Reckless Attack set advantage on the roll itself), and the attack's `Cost` (`[]types.ActionCost`, everything the attacker pays), plus a cancel flag.
 - **`DamageCtx`** — attacker, defender, base damage, actual damage, damage type, natural-20 flag.
 - **`TurnCtx`** — actor identity, move points remaining, action/bonus/reaction points, turn number, and `UsedAttack` / `UsedMovement`. `ResolveEndTurnIntent` fills the used flags from the actor's `TurnBudget`; nothing outside the resolver builds them.
-- **`ActivationCtx`** — actor (as `ActivationActor`: `Classer` plus `HasEffect` and `EquippedArmor`), turn and action context, RNG, prompter, params map.
+- **`ActivationCtx`** — actor (as `ActivationActor`: `Classer` plus `HasEffect` and `EquippedArmor`), turn and action context, RNG, prompter, params map. Build it with `NewActivationCtx(actor)`, which fills `Turn` from the actor's turn budget and sets no RNG or prompter: checking availability needs neither, and the resolver adds them before `Activate`.
 - **`EventCtx`** — the observed event and the owning actor (`EventOwner`: `types.ActorIdentity` plus `HasEffect`, so a handler can confirm an effect actually landed). Add methods to `EventOwner` only when a handler needs them.
 - **`UseCtx`** — actor (as `Classer`); passed to `Use()` after the `ActivateFeature` event is applied.
-- **`ReactionCtx`** — trigger type, reactor ID, initiator ID, initiator's prior position.
+- **`ReactionCtx`** — one reactor's view of an event that may open a window: the `Event`, reactor ID and position, initiator ID, `Initiator` (`ReactionActor`: identity plus `HasEffect`), the initiator's position and prior position, and for an attack its `OperationID` and `Roll` (`types.RollOutcome`). `ClassKey` and `SlotLevel` are the class and slot the reactor chose for a reaction spell. Build it with `NewReactionCtx` (see Constructors).
 - **`RestCtx`** — actor (as `Classer`), long-rest flag.
 - **`KillCtx`** — killer and victim identity.
 - **`TargetCtx`** — source and target identity, cancel flag.
@@ -141,17 +141,17 @@ Each hook category gets its own context type:
 
 `Activatable` is the most complex hook. Four methods:
 - `ActivationSpec(actor)` — display metadata (name, cost, target spec) for UI/AI; no side effects.
-- `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively, and only after the activation's cost has passed the turn-budget check (see `resolve.CanActivate` in [Resolve](pkg-resolve)). It checks the feature's own conditions: uses left, effects present (Rage refuses while raging), armor worn (Rage refuses in Heavy armor).
+- `CanActivate(ctx)` — returns a player-facing `error` if unavailable. Called speculatively, by `rules.ActivationEligibility` for both the controller's option list and the resolver, and only after the activation's cost has passed (see [Rules](pkg-rules-targeting)). It must be side-effect-free. It checks the feature's own conditions: uses left, effects present (Rage refuses while raging), armor worn (Rage refuses in Heavy armor).
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen. Must not mutate state.
 - `Use(ctx *UseCtx)` — called by the reducer after the `ActivateFeature` event to spend the use.
 
-`ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `Log`, `Cost`, `Cancel`.
+`ActivationResult` fields: `ApplyEffects`, `HealIntent`, `FeatureGrantIntent`, `Log`, `Cost`, `Cancel`.
 
 ---
 
 ## OnEvent
 
-`OnEvent` is a passive observer, not a D&D reaction. It is never offered to a controller, has no cost and isn't gated by `rules.CanReact`.
+`OnEvent` is a passive observer, not a D&D reaction. It is never offered to a controller, has no cost and isn't gated by `rules.ReactionEligibility`.
 
 ```go
 type OnEvent interface {
@@ -175,21 +175,26 @@ Examples:
 
 ## Reaction
 
-`Reaction` has two methods:
-- `ReactionSpec()` — declares trigger type and display metadata.
+`Reaction` has three methods:
+- `ReactionSpec()` — declares the trigger, display metadata, and `Spell`: the spell a reaction casts, so `rules.ReactionEligibility` offers it only when prepared and checks its slot before offering it (the cast resolver spends the slot).
+- `CanReact(ctx)` — the feature's own conditions, as a player-facing `error`; side-effect-free. Called by `rules.ReactionEligibility` after the trigger, the reaction budget and the slot.
 - `React(ctx)` — returns `ReactionResult`.
 
-`ReactionResult` fields: `Negate` (e.g. Shield), `AttackIntent` (e.g. Opportunity Attack), effect/damage intents. `Cancel: true` skips the reaction.
+`ReactionResult` fields: `Next` — the work the reaction schedules, already paid for by the reaction: an Opportunity Attack's `IntentAttack` with no cost, a reaction spell's `IntentCast` with no cost. `Cancel: true` skips the reaction. A reaction changes an outcome only by changing state before the follow-up resolves (Shield's +5 AC before the attack roll stage); there is no negation.
+
+Examples: `OpportunityAttack` (`TriggerLeavesReach`), and `SpellReaction` — every actor has one per spell whose spec declares a `ReactionTrigger` (Shield: `TriggerHitByAttack`), offered only when the spell is prepared.
 
 ---
 
 ## Constructors (`constructors.go`)
 
-`constructors.go` provides `NewAttackCtx`, `NewDamageCtx`, `NewDamageCtxFromAttack`, `NewTurnCtx`, `NewRestCtx`, `NewKillCtx` — helpers that populate context fields consistently before dispatch.
+`constructors.go` provides `NewAttackCtx`, `NewDamageCtx`, `NewDamageCtxFromAttack`, `NewActivationCtx`, `NewTurnCtx`, `NewRestCtx`, `NewKillCtx` — helpers that populate context fields consistently before dispatch.
+
+`NewReactionCtx(ev, reactorID, lookup)` builds a reactor's `ReactionCtx` from an event. It reports false when the event opens no window for that reactor: the event maps to no trigger (only `Move`, `Attack` and `DealDamage` do), the reactor is the initiator, or an actor or position can't be found. It only maps event fields; `rules.Triggered` decides whether a trigger matches. `ReactionLookup` (`Actor(id)`, `PosOf(id)`) finds the actors and positions; the controller and the resolver each pass their own.
 
 ---
 
 ## What Is Missing
 
 - `OnRest` and `OnKill` hooks are defined and implemented by some features but not yet triggered from the game loop.
-- `OnTurnStart` is not dispatched. `OnTurnEnd` and `Dispel` are dispatched by `ResolveEndTurnIntent`.
+- `OnTurnStart` is dispatched by `ResolveStartTurnIntent`; `OnTurnEnd` and `Dispel` by `ResolveEndTurnIntent`.

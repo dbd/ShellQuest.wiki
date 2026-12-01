@@ -49,7 +49,8 @@ met in Phase 2: `testutil.Actor` has a single `Hooks()`. The remaining criterion
   the pending-operation stack. Everything about *when* and *what next* stays in `game`
   (`Apply`, `processEvents`, reaction windows, turn order, saves at action boundaries, and
   the Phase 5 stack). `game` still builds `Ctx`, and resolvers still never call `game`.
-  Phase 5's `resolve.Continue(ctx, cont)` goes next to it under the same rule.
+  Phase 5 added no `resolve.Continue`: resolvers return follow-up intents in
+  `Result.Next`, and those go through `Route` like any intent.
 - **Scenario driver in `resolve/helpers_test.go`.** It calls `Route` and then applies the
   events the way `game.Apply` does: reduce each event and prepend its follow-ups (such as
   `ActorDied`). It does **not** collect reactions, which need turn order and controllers

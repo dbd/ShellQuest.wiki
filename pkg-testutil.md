@@ -147,9 +147,14 @@ would create a cycle:
 - `newTestState(t)` / `newTestStateIn(t, world)`: a fresh factory and state.
 - `addActor(t, fac, s, builder, pos)`: build, add and place an actor.
 - `stateCtx(s, rng)`: a `resolve.Ctx` whose lookups read `s.Actors`, as `game.Game`'s do.
-- `route(t, s, ctx, intent)`: `resolve.Route`, then `applyEvents`.
-- `applyEvents(s, evts)`: reduces each event and applies its follow-ups first, as
-  `game.Apply` does. It doesn't collect reactions.
+- `drive(s, ctx, intent)`: resolves an intent the way `game.Apply` does, with no reaction
+  windows: applies the result's events, then the follow-ups in `Next`, each nested
+  operation finishing before the next. Returns every event applied and only the intent's
+  own resolver error. Reaction windows are tested end to end in `game`.
+- `route(t, s, ctx, intent)`: `drive`, failing the test on an error.
+- `eventsOf(res, err)`: a resolver's events, for event-shaped assertions on one stage.
+- `applyEvents(s, evts)`: reduces each event and applies its reducer follow-ups first, as
+  `game.Apply` does.
 - `featureID(t, actor, key)`: the instance ID of the actor's only feature of that type.
 - `errHook` / `wantHookErr(t, err)`: hook-error tests require the stub's own error, so
   they can't pass on an unrelated failure.
@@ -170,5 +175,3 @@ the cycle.
 - No world builder beyond `NewSimpleWorld`; multi-room or corridor dungeons require manual
   construction.
 - No mock `trace.Sink`; tests use `trace.NopSink`.
-- The resolver driver doesn't open reaction windows; Phase 5 adds that along with
-  continuations.

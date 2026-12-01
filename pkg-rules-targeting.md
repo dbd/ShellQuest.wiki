@@ -66,9 +66,24 @@ Two package-level vars define which effects block which actions:
 
 `HasAction`, `HasAttack`, `HasBonusAct`, `HasReaction`, and `HasMovement` check action-blocking conditions first, then compare usage against derived capacity. Used by controllers (gates before issuing intents) and resolvers (defense-in-depth validation).
 
-### CanReact
+### Costs
 
-`CanReact(attacker, reactor Reactor, ctx ReactionCtx) bool` checks whether `reactor` can react given the spatial context. `TriggerAfterMove`: checks the reactor is not Disengaged, and that the initiator was adjacent before moving and is no longer adjacent.
+`CanPay(actor, cost)` reports whether the actor can pay a cost; `PayError(actor, cost)` gives the player-facing reason it can't ("can't act at 0 hit points", "can't act right now", "no action left this turn", "bonus action already used this turn", …), or nil. `CostFree` and an unset cost always pass. Resolvers check every cost an intent names with `PayError`, so a refusal reads the same as the option list's reason.
+
+### Triggered (`triggers.go`)
+
+`Triggered(trigger, rctx *hooks.ReactionCtx) bool` reports whether the event in `rctx` matches a trigger for its reactor. Each trigger has its own function; an unknown trigger never matches:
+
+- `TriggerLeavesReach` — a `Move` whose mover was within the reactor's reach before and isn't after; a Disengaged mover doesn't provoke (Opportunity Attack).
+- `TriggerHitByAttack` — an `Attack` on the reactor whose roll hit: `rctx.Roll.Success`, decided by the roller against the reactor's AC (Shield).
+- `TriggerTookDamage` — a `DealDamage` to the reactor from another creature.
+
+### Eligibility (`eligibility.go`)
+
+The two eligibility checks are shared by the controllers, which list options, and the resolvers, which validate the one chosen, so the two can't disagree. They are side-effect-free — no spending, rolling, prompting or state change — and their errors are player-facing reasons.
+
+- `ReactionEligibility(reactor Reactor, h hooks.Reaction, rctx) (triggered bool, err error)` — `triggered` is false (and `err` nil) when the trigger doesn't match or the reaction spell `ReactionSpec.Spell` names isn't prepared; the reaction isn't relevant then. Otherwise `err` is the first unmet requirement: the reaction budget (`PayError(CostReaction)`), a slot of the spell's level or higher, then the feature's own `CanReact`. `Reactor` is `Caster` plus `PreparedSpells()`.
+- `ActivationEligibility(actor Activator, a hooks.Activatable) error` — the cost in the feature's `ActivationSpec`, then its own `CanActivate` with `hooks.NewActivationCtx(actor)`.
 
 ### CanTarget
 

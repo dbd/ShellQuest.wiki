@@ -20,27 +20,41 @@ The client package translates player input into game commands and converts serve
 
 ```go
 type Frame struct {
-    Actors           []ActorFrame
-    Map              MapFrame
-    Log              []trace.Event
-    NeedsInput       bool         // true when it is the local player's turn
-    Round            int
-    Mode             string       // "Combat" or "Exploration"
-    ReactionPending  bool
-    TargetingPending bool
-    TargetingOptions []TargetItem
-    ReactionOptions  []game.ReactionOption
-    ReactionTrigger  types.ReactionTrigger
-    RerollTrigger    string
-    RerollPending    bool
+    Actors               []ActorFrame
+    ActorMap             map[types.ActorID]ActorFrame
+    Map                  MapFrame
+    Log                  []trace.Event
+    NeedsInput           bool         // true when it is the local player's turn
+    CurrentActorFrame    ActorFrame
+    Round                int
+    Mode                 string       // "Combat" or "Exploration"
+    ReactionPending      bool
+    TargetingPending     bool
+    SpellSelectPending   bool
+    TargetingOptions     []TargetItem
+    SpellOptions         []SpellItem
+    ReactionOptions      []types.FeatureOption
+    ReactionActorID      types.ActorID
+    PromptCtx            types.PromptCtx
+    PromptActorID        types.ActorID
+    PromptPending        bool
+    FeatureSelectPending bool
+    FeatureOptions       []FeatureItem
+    Registry             *registry.Registry
+    Debug                bool
 }
 ```
+
+Options are `types.FeatureOption` values built by the player controller; the client only carries them. `FeatureItem` wraps one for a Bubbletea list: an unavailable option shows "Unavailable: <reason>" as its description and can't be chosen.
 
 `MapFrame` carries the glyph grid, width/height, actor positions, and a live `*world.World` pointer for spatial queries. The client caches the world and regenerates it from the `WorldGenerationSpec` only when the spec changes — regeneration uses `pcg_world.WorldGenerator` with the saved seed.
 
 ### Sending Commands
 
-`Attack(targetID)`, `EndTurn()`, `React(featureID)`, `Reroll(accept)`, `Move(dir)`, `MoveXY(dx, dy)`, and `Save()` are the outbound command methods. `Attack`, `EndTurn`, `React`, `Reroll`, and `Move*` send a `CommandIntent` with the appropriate intent. `Save` sends `CommandSave{Path: "saves/save.json"}`.
+`Attack(targetID)`, `Cast(...)`, `Activate(featureID)`, `Equip` / `Unequip`, `EndTurn()`, `React(featureID, classKey, slotLevel)`, `PromptResponse(prompt)`, `Move(dir)`, `MoveXY(dx, dy)`, and `Save()` are the outbound command methods. All but `Save` send a `CommandIntent` with the appropriate intent; `Save` sends `CommandSave{Path: "saves/save.json"}`.
+
+- `Attack` names the whole cost: `[CostAction, CostAttack]`. The server refuses an attack sent as an action with no cost.
+- `React` answers the pending window. For a reaction spell, `classKey` and `slotLevel` are the player's choices; otherwise they're zero. `React(types.InvalidFeatureInstanceID, "", 0)` declines. Answering clears `ReactionPending` and `ReactionOptions`.
 
 `sendIntent` gates on `IsPlayerTurn() || frame.ReactionPending` before sending.
 
@@ -50,7 +64,12 @@ type Frame struct {
 
 ### Receiving Frames
 
-`Next()` blocks on `c.evts`, type-switches on `EventSnapshot`, `EventReaction`, and `EventReroll`, then returns the updated `*Frame`. Reaction and reroll events set the appropriate `Pending` flags and populate the options slices.
+`Next()` blocks on `c.evts`, type-switches on the server event, then returns the updated `*Frame`:
+
+- `EventSnapshot` builds a frame from the snapshot.
+- `EventReaction` sets `ReactionPending`, `ReactionOptions` and `ReactionActorID`. A new one replaces any reaction still pending.
+- `EventPrompt` sets `PromptPending`, `PromptCtx` and `PromptActorID`.
+- `EventActions` stores the actor's activation options. They are kept per actor, replaced on each push, and set on each `ActorFrame.ActivatableFeatures` (`applyActivationOptions`), including on frames built from later snapshots.
 
 ### Snapshot → Frame Conversion
 
@@ -70,7 +89,7 @@ The TUI is built with [Bubbletea](https://github.com/charmbracelet/bubbletea). T
 
 **Key bindings (targeting mode):** arrow keys cycle through `frame.TargetingOptions`; `enter` sends `Attack` with the selected target; `Esc` exits targeting.
 
-**Key bindings (reaction pending):** `enter` confirms selected reaction; `q` skips; arrow keys navigate the list.
+**Key bindings (reaction pending):** `enter` confirms the selected reaction; for a reaction spell it opens a slot picker instead (`1`-`9` picks a level the reactor has a slot for, `q` back), then a class picker (`1`-`9`, `q` back) when several classes have the spell prepared; `q` skips; arrow keys navigate the list. An unavailable option logs its reason.
 
 ### Three-Panel Layout
 
@@ -84,7 +103,7 @@ The TUI is built with [Bubbletea](https://github.com/charmbracelet/bubbletea). T
 
 ### Reaction Picker (`reactions.go`)
 
-When `frame.ReactionPending` is true, a popup overlays the normal layout. It renders a Bubbletea `list.Model` populated with `[]game.ReactionOption` items. Normal keys are suppressed while the popup is visible.
+When `frame.ReactionPending` is true, a popup overlays the normal layout. It renders a Bubbletea `list.Model` populated with `client.FeatureItems(frame.ReactionOptions)`, unavailable options shown with their reason. Normal keys are suppressed while the popup is visible. While a reaction spell's slot or class is being chosen, that picker replaces the list.
 
 ### Target Picker (`targets.go`)
 

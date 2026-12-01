@@ -28,25 +28,29 @@ wrong, bump `savedata.CurrentVersion` instead of writing a migration.
   lists, equipment, XP) still changes only through events and reducers. README
   Invariant 1 was rewritten with these rules in Phase 4.
 - **Content definitions load at runtime from disk** (Phase 6), validated at startup.
-- **Events are instructions.** This matches README line 319 and the existing pipeline:
-  `processEvents` prepends reaction events, so a reaction's events apply before the
-  triggering action's remaining queued events. Fix the README glossary ("Event — fact").
-  `events.Negate` is superseded by operation interruption (Phase 5) and is deleted then.
+- **Events are instructions.** A reaction's events apply, as a nested operation, before
+  the triggering action's follow-ups. The README glossary says so ("Event — instruction").
+  `events.Negate` was deleted in Phase 5: a reaction changes an outcome by changing state
+  before the follow-up resolves.
 - **Resolution and interruption (Phase 5).**
-  - Events stay reducer-only instructions and never trigger resolver calls. A resolver may
-    return events to apply now, a reaction window to open, and a **typed continuation**: a
-    Go value, not an event.
+  - Events stay reducer-only instructions and never trigger resolver calls. A resolver
+    returns a `Result{Events, Next}`: events to apply now and **follow-up intents** in
+    `Next`, resolved later through `Route` like any intent. There is no separate
+    continuation type and no `resolve.Continue`. Every applied event is offered as a
+    reaction window; the controllers decide whether it opens one for their actor.
   - Any action with an interruption point is split into stages at that point, and nothing
     after the split is rolled, prompted or queued until the window closes. Attack splits
-    into attack → hit; cast splits into cast → effect. New interruptible actions follow
-    the same pattern.
-  - `game` owns the pending-operation stack. It applies events, collects and fully resolves
-    reactions (nested ones before their parents), then routes the continuation back to the
-    resolver. This is the same direction as `Route(intent)` today. Resolvers never call `game`.
-  - Each pending operation has an explicit ID, and an interruption targets that operation.
+    into attack → attack roll (`IntentAttack` → `IntentAttackRoll`); cast splits into
+    cast → effect (5b). New interruptible actions follow the same pattern.
+  - `game.Apply` drives operations depth-first; the call stack is the operation frame. It
+    reduces a result's events, opens their windows and resolves each chosen reaction as a
+    nested operation, then applies the follow-ups as nested operations. Resolvers never
+    call `game`.
+  - Each operation has an explicit `OperationID`, carried on `events.Attack`, and an
+    interruption targets that operation.
   - Committed stays committed. Interrupting stops future stages; it never removes events
     already applied. No dropping queued events by action ID.
-  - Continuations re-check through the normal actor lookups, like any resolver: a reaction
+  - Follow-ups re-check through the normal actor lookups, like any resolver: a reaction
     may have killed or moved an actor.
   - Prompts stay synchronous. Saving waits until the outer action and all nested reactions
     finish (Phase 1 Step 6).
@@ -78,7 +82,7 @@ wrong, bump `savedata.CurrentVersion` instead of writing a migration.
 | Groups lost on load: JSON gives `[]any`, which `HintGroups` rejects, so nothing is hostile and combat ends at the first `checkTransition` (found in the Phase 4 smoke test) | `adapters/save/save.go` | Phase 4 ✅ (`entryToParams` converts `groups`; an unknown group is a load error) |
 | `types.Tags` can't be written by `encoding/json`, so saving any actor with an effect or with armor failed; item templates were saved but never loaded | `adapters/save/save.go`, `types/param.go` | Phase 4 ✅ (the save adapter writes tags as keys; every tag round-trips through `String()` / `TagFromString`; `HintItemTemplate` loads saved weapon and armor templates) |
 | Tactical Mind spends inside `AfterRoll`; an error later in resolution drops the events but keeps the spend | `feature/class/tactical_mind.go`, `game/server.go` (`if err != nil { continue }`) | Accepted limitation (see Decisions) |
-| Hit-dependent hooks and prompts run inside `ResolveAttackIntent` before any reaction, so a reaction can't change the hit | `resolve/attack.go`, `resolve/utils.go` | Phase 5 |
+| Hit-dependent hooks and prompts run inside `ResolveAttackIntent` before any reaction, so a reaction can't change the hit | `resolve/attack.go`, `resolve/utils.go` | Phase 5 ✅ (`IntentAttack` rolls and returns the window; `IntentAttackRoll` re-checks the roll against current AC and runs `OnHit` and damage) |
 
 ---
 
@@ -93,8 +97,8 @@ phase lands. Only Phase 1 is detailed below.
 | 2 ✅ | 3 | Resolver gets hooks by type with `hooks.Of` over one `Hooks()` accessor, not actor forwarding methods. See [v3-phase2-hooks.md](v3-phase2-hooks.md) | Adding a hook touches the hook interface, the implementing feature and the dispatch site |
 | 3 ✅ | 6 | Tests build small real states via factories; trim `testutil.Actor` / mock managers to what's still needed. See [v3-phase3-test-factories.md](v3-phase3-test-factories.md) | Resolver tests for attack/activate/reaction use `state.Factory`; mock actor no longer mirrors hook accessors |
 | 4 ✅ | 5 | Owned-state rules written down and applied: spend close to the consumer; one mutation path per piece of state. Rage maintenance per SRD 5.2.1 through a general `OnEvent` observer hook dispatched from `state.Reduce`; `Raging` owns a saved `extended` flag; Heavy armor ends Rage; Bonus Action extension; activation checks the turn budget and the snapshot lists only available activations; server-built turn flags removed; mode transitions start a turn. See [v3-phase4-owned-state.md](v3-phase4-owned-state.md), which superseded the earlier Opportunity Attack `used` flag approach (that followed the 2014 rule). Concentration and Rage end on the owner's death or Incapacitated through `OnEvent` (Step 8) | Rage lasts through the turn it starts on, is extended by an attack roll or a Bonus Action on later turns, and ends otherwise; an opportunity attack on an enemy's turn doesn't extend it; Heavy armor ends it at once; same results after save/load mid-rage; README Invariant 1 rewritten |
-| 5 | 4 | Staged resolution, proven with Shield (see Decisions → Resolution and interruption). The design must also cover Counterspell (5b), which exercises nesting and interruption harder than attacks do. `ResolveAttackIntent` rolls and decides the hit, then returns the attack window plus a continuation instead of running hit-dependent hooks. Move `OnHit` out of `rollAttack()`. After reactions apply, `game` routes the continuation to `ResolveHitIntent`, which re-checks the **original** roll against current defenses. Only a hit that stands runs `OnHit`, the damage hooks, the concentration check and their consequences. Shield is a +5 AC effect read by `rules.AC` until the start of the defender's next turn; it changes defenses and doesn't negate. `handleSpellAttackRoll` follows the same split. `TriggerAfterAttack` moves from post-event dispatch into the attack window. `TriggerAfterMove` (Opportunity Attack) and `TriggerAfterDamage` stay on post-event dispatch. Fix the README glossary. Nested reaction UI is out of scope | Shield prevents hit-dependent hooks and damage without rerolling the attack (total below AC+5); the hit stands when the total ≥ AC+5 or Shield is declined; no Lucky or concentration prompt fires for a hit Shield turned into a miss; Shield's AC bonus applies to later attacks until the defender's next turn; the attack window doesn't duplicate post-event dispatch |
-| 5b | 4 | Counterspell on the Phase 5 operation stack. Needs Wizard progression and spell content up to level 5 first. Beginning a cast opens a casting reaction window before spell effects run. Counterspell resolves as a nested cast and forces the target caster's CON save; on a failure the targeted cast is interrupted and its effects never run. Counterspell can target Counterspell. An interrupted Counterspell never forces its save. Split `ResolveCastIntent`: the first stage returns `TurnBudgetSpent` and `SpellCast` plus the casting window. The continuation returns the per-target saves and effects (`resolve/spell.go:155-172`), so nothing is rolled or prompted for a countered spell. Slot timing is then just where `SpellSlotUsed` sits: in the first stage (slot lost on interrupt) or in the continuation (slot kept). Pick the side that matches the SRD 5.2.1 text | A counterspelled cast has no effect and its action is spent; slot outcome matches the SRD 5.2.1 text; a successful save lets the cast continue; Counterspell targeting Counterspell interrupts only the identified cast; nested operations resolve before their parents |
+| 5 ✅ | 4 | Staged resolution, proven with Shield (see Decisions → Resolution and interruption). The design must also cover Counterspell (5b), which exercises nesting and interruption harder than attacks do. `ResolveAttackIntent` rolls and decides the hit, then returns `events.Attack` (the attack's window) plus an `IntentAttackRoll` follow-up instead of running hit-dependent hooks. `OnHit` moves out of `rollAttack()`. After reactions apply, `game.Apply` routes the follow-up to `ResolveAttackRollIntent`, which re-checks the **original** roll against current defenses. Only a hit that stands runs `OnHit`, the damage hooks, the concentration check and their consequences. Shield applies `Shielded`, whose feature adds +5 through `ModifyAC` until the start of the defender's next turn; it changes defenses and doesn't negate. Spell attacks follow the same split (`IntentSpellAttack`). Every applied event is offered as a window; the specific triggers are `TriggerHitByAttack` (Shield), `TriggerLeavesReach` (Opportunity Attack) and `TriggerTookDamage`. README glossary fixed. Nested reaction UI is out of scope. See [v3-phase5-staged-resolution.md](v3-phase5-staged-resolution.md) | Shield prevents hit-dependent hooks and damage without rerolling the attack (total below AC+5); the hit stands when the total ≥ AC+5 or Shield is declined; no prompt from the prevented damage or concentration work fires for a hit Shield turned into a miss (a Lucky prompt on the attack roll itself, before the window, is still allowed); Shield's AC bonus applies to later attacks until the defender's next turn; the window opens once per attack |
+| 5b | 4 | Counterspell on the Phase 5 operation stack. Needs Wizard progression and spell content up to level 5 first. Beginning a cast opens a casting reaction window before spell effects run. Counterspell resolves as a nested cast and forces the target caster's CON save; on a failure the targeted cast is interrupted and its effects never run. Counterspell can target Counterspell. An interrupted Counterspell never forces its save. Split `ResolveCastIntent`: the first stage returns `TurnBudgetSpent` and `SpellCast` plus the casting window. A follow-up intent in `Next` returns the per-target saves and effects (`resolve/spell.go`), so nothing is rolled or prompted for a countered spell. Slot timing is then just where `SpellSlotUsed` sits: in the first stage (slot lost on interrupt) or in the follow-up (slot kept). Pick the side that matches the SRD 5.2.1 text | A counterspelled cast has no effect and its action is spent; slot outcome matches the SRD 5.2.1 text; a successful save lets the cast continue; Counterspell targeting Counterspell interrupts only the identified cast; nested operations resolve before their parents |
 | 6 | 1 (content) | Balance values, weapons, species, spell parameters, progression and resource tables load from validated files on disk, referencing Go mechanics by key | Adding a weapon or adjusting a resource table requires no rebuild |
 
 ### Proof slice (must pass before porting the rest of the catalog)

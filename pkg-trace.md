@@ -57,6 +57,21 @@ The game creates a `CaptureSink`, `FileSink`, and `RingBufferSink`, then fans th
 
 Domain packages receive an injected `Sink` and only call `Emit` or `BeginSpan`. They never construct sinks.
 
+### Span Tree
+
+`game` opens the spans, so the trace follows the operations:
+
+```
+turn {actor}                         Server.beginTurn — one per turn
+└── IntentAttack {op: 7}             Game.Apply — one per operation, named after the intent
+    ├── (resolver events)            resolve.Ctx.Sink is the operation's span
+    ├── IntentReact {op: 8}          a reaction chosen in a window, nested in the operation
+    │   └── IntentCast {op: 9}       the reaction's follow-up (Shield)
+    └── IntentAttackRoll {op: 10}    the attack's follow-up, after its window
+```
+
+Each operation span carries its `op` (the `OperationID`) and, when its resolver fails, the error in its end fields. `IntentStartTurn` is an operation of its own under the game sink. A refused intent is logged as a `RouteError` on the turn span.
+
 ---
 
 ## internal/rand

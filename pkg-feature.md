@@ -129,9 +129,9 @@ Not yet: casting a second concentration spell ending the first (casting doesn't 
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen.
 - `Use(ctx *UseCtx)` — called by the reducer after the `ActivateFeature` event to spend the use.
 
-`ActivationResult` fields: `ApplyEffects`, `DirectDamage`, `HealIntent`, `FeatureGrantIntent`, `CapabilitiesIntent`, `LevelUpIntents`, `Log`, `Cost`, `Dispel`, `Cancel`.
+`ActivationResult` fields: `ApplyEffects`, `HealIntent`, `FeatureGrantIntent`, `LevelUpIntents`, `Log`, `Cost`, `Dispel`, `Cancel`.
 
-The snapshot lists an activatable only when `resolve.CanActivate` passes (budget, then `CanActivate`), so the UI never offers an option that would be rejected.
+The player controller lists every activatable through `controller.ActivationOptions`, each marked with the reason `rules.ActivationEligibility` (cost, then `CanActivate`) gives for why it can't be used right now; the resolver runs the same check and refuses with the same reason.
 
 `Dispel: true` instructs `ResolveActivateIntent` to emit `ExpireEffect` for the activating feature immediately after processing, removing it from state without waiting for end of turn. Use this for one-shot features that should disappear as soon as they are consumed (e.g. `LevelUpAvailable`).
 
@@ -143,11 +143,15 @@ The feature that consumes a resource spends it directly through the actor's pool
 
 ### Reactions — dispatched from `ResolveReactIntent`
 
-**`Reaction`** — two methods:
-- `ReactionSpec()` — trigger type and display metadata.
+**`Reaction`** — three methods (see [Hooks](pkg-hooks.md#reaction)):
+- `ReactionSpec()` — trigger, display metadata, and the `Spell` a reaction spell casts.
+- `CanReact(ctx)` — the feature's own conditions, as a player-facing error.
 - `React(ctx)` — returns `ReactionResult`.
 
-`ReactionResult` fields: `Negate` (e.g. Shield), `AttackIntent` (e.g. Opportunity Attack), effect/damage intents. `Cancel: true` skips the reaction.
+`ReactionResult.Next` is the work the reaction schedules, already paid for by the reaction. `Cancel: true` skips the reaction.
+
+- `OpportunityAttack` (`TriggerLeavesReach`) returns an `IntentAttack` with no cost. Every actor has one.
+- `SpellReaction` casts a spell whose casting time is a reaction (Shield, `TriggerHitByAttack`): it returns an `IntentCast` with no cost, as the class and at the slot level the reactor chose, targeting the reactor for a self-targeted spell. Like Opportunity Attack, every actor has one per registered reaction spell; it is only offered when the spell is prepared.
 
 ---
 

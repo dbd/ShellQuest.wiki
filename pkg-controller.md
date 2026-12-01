@@ -10,7 +10,7 @@ The controller package defines the per-actor decision interface. Each actor in t
 
 ### Why controller is in domain
 
-`controller` lives in `domain/` rather than alongside `game` because its interface carries **functional** dependencies: `Reroll` directly affects roll outcomes and therefore game state. This is categorically different from `trace`, where removing every `Sink.Emit` call would not change game state. Functional dependencies must be explicit in the import graph.
+`controller` lives in `domain/` rather than alongside `game` because its interface carries **functional** dependencies: prompt answers (Lucky, Tactical Mind) and reaction choices directly affect roll outcomes and therefore game state. This is categorically different from `trace`, where removing every `Sink.Emit` call would not change game state. Functional dependencies must be explicit in the import graph.
 
 ---
 
@@ -20,15 +20,15 @@ The controller package defines the per-actor decision interface. Each actor in t
 type Controller interface {
     ID() types.ActorID
     Act(ctx ControllerCtx, turn TurnCtx) error
-    React(ctx ControllerCtx, turn TurnCtx, rctx hooks.ReactionCtx) error
-    Reroll(reason string) bool
+    React(ctx ControllerCtx, turn TurnCtx, ev events.Event) error
+    Prompt(prompt *types.PromptCtx)
     IsPlayer() bool
 }
 ```
 
-`Act` is called during the actor's normal turn. `React` is called when a reaction window opens. Both AI and player controllers use the same interface and the same `ControllerCtx` callback route — there is no separate path for player input.
+`Act` is called during the actor's normal turn. `React` is called with every event an operation applies (see `game.Apply`); the controller decides whether `ev` opens a window for its actor by building its `ReactionOptions`, and emits an `IntentReact` or nothing. Both AI and player controllers use the same interface and the same `ControllerCtx` callback route — there is no separate path for player input.
 
-`Reroll` is called during dice resolution when a feature (e.g., Lucky) requests a decision from the controlling player or AI.
+`Prompt` is called during resolution when a feature (Lucky, Tactical Mind, level-up) asks the controlling player or AI to decide; the resolver passes the controller as the hook's `Prompter`.
 
 `IsPlayer` distinguishes player-controlled actors for UI routing.
 
@@ -59,17 +59,29 @@ Controllers call `ctx.Emit(intent)` to deliver their chosen intent, then `ctx.Do
 
 ---
 
+## Options (`options.go`)
+
+Controllers build the option lists; the server and the client only carry them. Each option is a `types.FeatureOption`, marked with the player-facing reason it can't be chosen right now (`Unavailable`), using the same `rules` eligibility checks the resolvers run, so a list and the resolver can't disagree. The resolver stays the authority.
+
+- **`ActivationOptions(turn)`** — every activatable the actor has, each checked with `rules.ActivationEligibility` (cost, then the feature's `CanActivate`). Nothing is hidden: a player sees what they have and why it isn't usable.
+- **`ReactionOptions(turn, ev)`** — builds a `hooks.ReactionCtx` for the actor with `hooks.NewReactionCtx` (nil when `ev` opens no window for it) and checks each `hooks.Reaction` with `rules.ReactionEligibility`. A reaction whose trigger doesn't match, or a reaction spell that isn't prepared, is left out; the rest are listed with their reason (reaction used, no spell slot, the feature's `CanReact`). A reaction spell's option names its `Spell` and the `Classes` that have it prepared.
+- **`FirstAvailable(opts)`** — the first option that can be chosen.
+
+---
+
 ## PlayerController (`player.go`)
 
-`PlayerController.Act` calls `ctx.NextIntent()` to block until the server delivers an intent from the player input channel, then calls `ctx.Emit` and `ctx.Done`. `React` works identically.
+The server wires three callbacks after construction; `PlayerController` itself never imports `game` types:
 
-`Reroll` delegates to `RerollFunc`, a plain `func(string) bool` field wired by the server after construction. `NewServer` iterates controllers, finds `*PlayerController` instances, sets `pc.RerollFunc = s.sendReroll`. `sendReroll` pushes an `EventReroll` to the client and blocks on the player input channel for an `IntentReroll` response. `PlayerController` itself never imports `game` types — the callback is injected externally.
+- **`Act`** sends `ActivationOptions(turn)` through `ActionsFunc` (an `EventActions`), then calls `ctx.NextIntent()` to block until the server delivers an intent from the player input channel, and emits it.
+- **`React`** builds `ReactionOptions(turn, ev)`. Only when one is available does it send the list (unavailable ones included) through `ReactionFunc` (an `EventReaction`) and wait for the answer; otherwise it emits nothing. The player chooses a reaction spell's class and slot.
+- **`Prompt`** delegates to `PromptFunc`, which sends an `EventPrompt` and blocks for an `IntentPromptResponse`. With no callback it answers no.
 
 ---
 
 ## AIController (`ai.go`)
 
-`AIController.Reroll` always returns `true` — the AI always accepts rerolls.
+`AIController.Prompt` always answers yes (choice 0).
 
 `Act` calls `nextIntent` to decide what to do, then `ctx.Emit` + `ctx.Done`. If no intent is returned, the AI emits `IntentEndTurn`.
 
@@ -78,13 +90,11 @@ Controllers call `ctx.Emit(intent)` to deliver their chosen intent, then `ctx.Do
 2. Walk candidates: skip dead actors; pick the first one where `targeting.FilterEnemies.Allows(rules.RelationBetween(actor, candidate))` is true.
 3. Gate on `rules.HasAction` and `rules.HasAttack` — return nil if either is exhausted.
 4. Check distance to target:
-   - Within melee range (`distance <= 1`) → emit `IntentAttack`.
-   - Within weapon normal range → emit `IntentAttack`.
-   - Within weapon long range → emit `IntentAttack{Disadvantage: true}`.
+   - Within melee range (`distance <= 1`) or the weapon's long range → emit `IntentAttack` with `Cost: [CostAction, CostAttack]`. The controller names the cost; the resolver checks and spends it.
    - Out of range and movement available → use `World.Path` to navigate one tile toward the target (`IntentMove`).
    - No movement left → return nil (end turn).
 
-`React` builds an `IntentReact` from the current positions and emits it via `ctx.Emit` + `ctx.Done`.
+`React` takes `FirstAvailable(ReactionOptions(turn, ev))` and emits an `IntentReact` for it, or nothing. A reaction spell is cast as the first class in the option's `Classes`, at the lowest slot it has left at or above the spell's level (`lowestSlot`).
 
 ---
 
@@ -111,5 +121,5 @@ controller ↛ game
 ## Next Steps
 
 - Implement exploration AI movement (wander toward nearest room center).
-- Add scoring to AI reaction selection (prefer negation over counter-attack when outnumbered).
+- Add scoring to AI reaction selection.
 - Add Rage activation to the AI turn strategy.

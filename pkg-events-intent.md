@@ -46,7 +46,9 @@ All events implement `Event` (a single `EventKind() string` method). The kind st
 
 **Turn:** `TurnStarted`, `TurnEnded`, `TurnBudgetSpent` (carries `ActionCost` and optional distance).
 
-**Reactions:** `Negate` — emitted when a reaction cancels an action (e.g. Shield).
+**Combat:** `Attack` — an attack roll was made, hit or miss: `OperationID`, attacker, defender, `Cost` and the `Roll` (`types.RollOutcome`; `DC` is the AC rolled against, `Success` is the hit). The reducer does nothing with it; it opens the attack's reaction window before the `IntentAttackRoll` follow-up decides the damage.
+
+There is no negate event: a reaction changes an outcome by changing state (Shield's +5 AC) before the follow-up resolves.
 
 **Move:** `Move` — carries from-pos and to-pos; position lives on the world, not the actor.
 
@@ -54,21 +56,24 @@ All events implement `Event` (a single `EventKind() string` method). The kind st
 
 ## internal/domain/intent
 
-All intents implement `Intent` (a single `Name() string` method for logging).
+All intents implement `Intent`: `Name()` for logging, `Origin()` — where it may come from (`OriginController`, `OriginReaction`, `OriginGame`, `OriginInternal`), so the server can refuse an intent sent from the wrong place — and `WithActor(id)`, which returns a copy acting as `id`, so the server can pin a controller's intent to its own actor. Intents are plain values that can cross the controller-client boundary.
 
-**Routed through `game.Route()`:**
-- `IntentAttack` — attacker, defender, optional disadvantage flag, optional cost override.
-- `IntentCast` — caster ID, spell key, class key, slot level, target IDs, optional area position.
+**Resolved through `game.Apply` (via `resolve.Route`):**
+- `IntentAttack` (controller) — attacker, defender, and `Cost []types.ActionCost` naming everything the attacker pays (`[CostAction, CostAttack]` for the Attack action; empty when already paid, as for an Opportunity Attack).
+- `IntentAttackRoll` (internal) — the attack's follow-up: attacker, defender, the `Roll` and the damage to roll on a hit.
+- `IntentSpellAttack` (internal) — one spell attack (one beam or ray), scheduled by a cast.
+- `IntentStartTurn` (game) — starts an actor's turn.
+- `IntentCast` — caster ID, spell key, class key, slot level, target IDs, optional area position, and `Cost` (`[spec.Cost]`, or empty for a reaction spell the reaction paid for).
 - `IntentActivate` — actor ID + feature instance ID to activate.
 - `IntentMove` — actor ID + target position.
 - `IntentEquip` — actor ID + item instance ID.
 - `IntentUnequip` — actor ID + item instance ID.
-- `IntentReact` — all IDs and positions needed for reaction resolution, trigger type, and chosen feature.
+- `IntentReact` (reaction) — reactor, chosen feature, the `Event` the window is for, and for a reaction spell the chosen `ClassKey` and `SlotLevel`. The server pins the reactor and the event.
 - `IntentEndTurn` — `TargetActorID` only; closes the turn and emits `TurnEnded` + `TickEffects`. The server pins it to the current actor; turn facts come from the actor's `TurnBudget`, not the intent.
-- `IntentReroll` — player's response to an `EventReroll` prompt; carries `Accepted bool`.
+- `IntentPromptResponse` — the player's answer to an `EventPrompt`.
 
 **Used internally by resolvers (not routed directly):**
-`IntentEffect`, `IntentDamage`, `IntentCapabilities`, `IntentFeatureGrant`, `IntentHeal`, `IntentLevelUp` — returned in `ActivationResult` / `ReactionResult` and converted to domain events by the resolver. `IntentLevelUp{ActorID, ClassKey}` is returned by `LevelUpAvailable.Activate()` and handled by `ResolveActivateIntent` to emit `ClassLevelGained`.
+`IntentEffect`, `IntentFeatureGrant`, `IntentHeal`, `IntentLevelUp` — returned in `ActivationResult` and converted to domain events by the resolver. `IntentDisposeItem` and `IntentGrantItem` have no resolver yet. `IntentLevelUp{ActorID, ClassKey}` is returned by `LevelUpAvailable.Activate()` and handled by `ResolveActivateIntent` to emit `ClassLevelGained`.
 
 ---
 

@@ -16,7 +16,9 @@ The game package is the orchestration layer. It owns the authoritative `*state.S
 
 `AddController(actorID, controller)` maps an actor to its controller and caches its `TurnCtx`.
 
-`Game` provides lookup closures that the resolve package needs — `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `CasterLookup`, `TurnEnderLookup`, and `ControllerLookup` all wrap `g.state.Actors[id]` since `*state.Actor` satisfies all resolve interfaces. `ActorPosLookup` is provided directly as `g.state.World.PosOf`.
+`Game` provides lookup closures that the resolve package needs — `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `CasterLookup`, `TurnActorLookup`, and `ControllerLookup` all wrap `g.state.Actors[id]` (or `g.controllers[id]`) since `*state.Actor` satisfies all resolve interfaces. `resolveCtx(sink, opID)` bundles them with the RNG, the world, the operation's span and its `OperationID`.
+
+`g.react` is the `ReactFunc` that offers an applied event to one actor's controller. The server sets it to `Server.react`; with none set, `Apply` opens no windows.
 
 ---
 
@@ -24,28 +26,23 @@ The game package is the orchestration layer. It owns the authoritative `*state.S
 
 The `Server` wraps `Game` with a communication layer. It holds the `cmds` and `events` channels, a `playerInputs` map (one `chan intent.Intent` per player actor), a `sync.RWMutex`, and a cached `Snapshot`.
 
-`NewServer(g, cmds, evs)` constructs the server. For each `*PlayerController` it creates a dedicated `chan intent.Intent` and wires `pc.RerollFunc = s.sendReroll`. `Run(ctx ServerCtx)` starts the event loop goroutine and enters the turn loop.
+`NewServer(g, cmds, evs)` constructs the server. For each `*PlayerController` it creates a dedicated `chan intent.Intent` and wires the callbacks that reach the client: `PromptFunc` (`sendPrompt`: an `EventPrompt`, then waits for `IntentPromptResponse`), `ActionsFunc` (an `EventActions` with the actor's activation options) and `ReactionFunc` (an `EventReaction` with the reaction options). It sets `g.react = s.react`. `Run(ctx ServerCtx)` starts the event loop goroutine and enters the turn loop.
+
+The server only pins and refuses: which options exist, whether a reaction is eligible and what an intent does are decided by the controllers and the resolvers.
 
 ### Turn Loop
 
-The turn loop calls `runCombatTurn` or `runExplorationTurn` based on mode, then calls `checkTransition()` and rebuilds the snapshot. Both turn runners share the same structure:
+The turn loop calls `runCombatTurn` or `runExplorationTurn` based on mode, then calls `checkTransition()` and rebuilds the snapshot. Each turn opens a `turn` span (`beginTurn`) that every operation of the turn nests under. Both turn runners repeat `act` until the turn ends:
 
-1. Build `ControllerCtx` with `Emit`, `Done`, and `NextIntent` callbacks:
-   - `Emit` captures the intent into a local variable.
-   - `NextIntent` blocks on `s.playerInputs[actor]` (player) or is never called (AI, which calls `Emit` directly in `Act`).
-2. Call `ctrl.Act(cctx, tctx)` — works identically for AI and player; no separate path.
-3. `endTurnFor(actor, emitted)` pins an emitted `IntentEndTurn` to the current actor (`IntentEndTurn{TargetActorID: actor}`), so a controller can't end someone else's turn. The intent carries no turn flags: `ResolveEndTurnIntent` reads the actor's `TurnBudget`.
-4. Route the intent to get events; call `processEvents`.
-5. Scan returned events: `TurnEnded` → call `AdvanceTurn` and return.
-6. `runExplorationTurn` additionally watches for `events.Attack` → calls `EndExploration` + `StartCombat` and returns, so the outer loop runs the first combat turn. The interrupted exploration turn gets no `TurnEnded`, so no `Dispel` runs for it.
+1. `act` builds a `ControllerCtx` (`Emit` captures the intent; `NextIntent` is `nextActionIntent` for a player) and calls `ctrl.Act` — the same path for AI and player.
+2. It refuses the wrong kind of intent for an action wait: anything that isn't `OriginController` (a reaction, a turn start, an internal stage such as `IntentAttackRoll`), and an `IntentAttack` with an empty cost or one containing `CostFree`. A refusal is logged as a `RouteError` and applies nothing.
+3. It pins the intent to the acting actor with `WithActor`, so a controller can't act for someone else, then applies it with `Game.Apply` under the turn span. A resolver error is logged; only the controller's own error is returned.
+4. `TurnEnded` among the applied events → `AdvanceTurn` and return.
+5. `runExplorationTurn` additionally watches for `events.Attack` → calls `EndExploration` + `StartCombat` and returns, so the outer loop runs the first combat turn. The interrupted exploration turn gets no `TurnEnded`, so no `Dispel` runs for it.
 
-### processEvents
+### react
 
-`processEvents(evts)` applies events one at a time via `game.Apply`, checking after each event whether it opens a reaction window (`reactionCtxFor`). Reactions collected by `collectReactions` are prepended to the stack so they apply before the next pending event.
-
-### collectReactions
-
-Iterates turn order, checking each actor's `hooks.Of[hooks.Reaction](actor.Hooks())` and `rules.CanReact`. For player actors it pushes an `EventReaction` to the events channel before blocking on `NextIntent`. For AI actors it calls `ctrl.React` directly. The same `ControllerCtx` callback pattern applies to both.
+`react(sink, actorID, ev)` is the game's reaction passthrough. It calls `ctrl.React(cctx, turn, ev)`; the controller decides whether `ev` opens a window for its actor (see [Controller](pkg-controller.md)). Whatever comes back is refused unless it is an `IntentReact` (`OriginReaction`) naming a feature, and is pinned to the reactor and to `ev` before `Apply` applies it.
 
 ### Event Loop (goroutine)
 
@@ -60,7 +57,7 @@ Saves read live state, so they run only on the turn-loop goroutine via `saveNow(
 - `handleSaves()` before each `ctrl.Act`.
 - `nextActionIntent(actor)` — the player's action `NextIntent` — `select`s on `playerInputs[actor]` and `saveReqs`, saving and continuing to wait.
 
-Reaction and prompt waits (`collectReactions`, `sendPrompt`) read `playerInputs` directly and are not boundaries; a save requested during one is taken at the next boundary.
+Reaction and prompt waits (`react`, `sendPrompt`) read `playerInputs` directly and are not boundaries; a save requested during one is taken at the next boundary.
 
 ---
 
@@ -70,9 +67,11 @@ Commands flow client → server; server events flow server → client. In-proces
 
 **Commands:** `CommandJoin`, `CommandIntent{ActorID, Intent}`, `CommandSave{Path}`.
 
-**Server events:** `EventSnapshot`, `EventReaction{ReactionOptions, Trigger}`, `EventReroll{Trigger}`.
-
-`ReactionOption` implements `list.Item` (`Title`, `Description`, `FilterValue`) for direct use in the TUI list.
+**Server events:**
+- `EventSnapshot`.
+- `EventActions{ActorID, Options}` — the actor's activation options (`[]types.FeatureOption`), sent before each of its actions. It replaces the options the client holds for that actor.
+- `EventReaction{ActorID, ReactionOptions}` — asks the actor to choose a reaction; sent only when at least one option is available. It replaces any reaction prompt still pending. Unavailable options are listed with their reason.
+- `EventPrompt{ActorID, Prompt}` — a feature's prompt (Lucky, Tactical Mind, level-up class choice).
 
 ---
 
@@ -80,7 +79,7 @@ Commands flow client → server; server events flow server → client. In-proces
 
 `Snapshot` contains: `Actors` map (name, HP, dead, groups, equipped weapon/armor), `Mode`, `CombatSnapshot` (order, current actor, round), `ExplorationSnapshot` (order, current), `WorldSnapshot` (world spec + actor positions), and `LogEvents` (trace events drained from `CaptureSink` each turn filtered by `SendToBridge()`).
 
-Each actor's `ActivateableFeatures` lists only the activatables that pass `resolve.CanActivate` (turn budget, then the feature's `CanActivate`). An option the resolver would reject is hidden, not shown and then failed: while raging only Extend Rage is listed, and once the Bonus Action is spent neither is.
+The snapshot carries no activation list: the player controller sends the actor's options in `EventActions`.
 
 Snapshots are built under `sync.RWMutex` and cached in `s.snap`.
 
@@ -100,23 +99,33 @@ Exploration → combat transition happens inside `runExplorationTurn`: when an `
 
 ## Turn Management (`turn.go`)
 
-In combat mode, `AdvanceTurn()` increments an index into the initiative order, wrapping back to 0 increments the round counter, and applies `TurnStarted` for the new current actor (`TurnNumber` is the round). In exploration mode, it wraps an index across all actors with no round counter and applies `TurnStarted` the same way.
+In combat mode, `AdvanceTurn()` increments an index into the initiative order, wrapping back to 0 increments the round counter, and applies `IntentStartTurn` for the new current actor as its own operation (`startTurn`; `TurnNumber` is the round). In exploration mode, it wraps an index across all actors with no round counter and starts the turn the same way.
 
 ---
 
-## Apply and Route (`apply.go`, `route.go`)
+## Apply (`apply.go`)
 
-`Apply(events)` works through a queue, calling `state.Reduce(g.state, e)` for each event and prepending the follow-ups it returns (from reducers and `OnEvent` observers), so they apply before the rest of the batch.
+`Apply(sink, intent)` is the driver: it resolves one intent as one **operation** and returns every event applied under it.
 
-`Route(intent)` calls `resolve.Route(g.resolveCtx(), intent)` and returns the events without applying them. The intent→resolver switch lives in `resolve` (see `pkg-resolve.md`); `game` owns everything about when to route and what happens to the events: `Apply`, reaction windows in `processEvents`, turn order and save boundaries. Unknown intents return `resolve.ErrUnknownIntent`.
+1. Give the operation a new `OperationID` and open its span (named after the intent) in `sink`.
+2. `resolve.Route` the intent with `g.resolveCtx(span, opID)`.
+3. Reduce all of the result's events in order (`reduce` drains each event's reducer and `OnEvent` follow-ups depth-first; follow-ups open no windows). They happen at once, so every window sees all of them applied.
+4. Offer each event, in order, to every actor in turn order through `g.react` (`window`). Each chosen reaction is applied as a nested operation before the next actor is offered the event, so a later reactor sees what an earlier one did.
+5. Apply the follow-ups in `Result.Next` in order, each as a nested operation.
+
+**Errors:** a resolver error discards that call's whole result. `Apply` returns only its own resolver's error; a nested operation's error ends only that operation and is recorded in its span.
+
+**Returned events:** every event applied under the operation, in order — the result's events and their reducer follow-ups, then the reactions' events, then the follow-ups' events.
+
+`Route(intent)` (`route.go`) resolves an intent without applying it, for callers that only need the result. The intent→resolver switch lives in `resolve` (see `pkg-resolve.md`); `game` owns everything about when to route and what happens to the result: `Apply`, reaction windows, turn order and save boundaries. Unknown intents return `resolve.ErrUnknownIntent`.
 
 ---
 
 ## Exploration and Combat State (`exploration.go`, `combat.go`)
 
-`StartCombat` calls `roll.SortedInititiave` to establish turn order, sets `g.mode = CombatMode`, and applies `TurnStarted{TurnNumber: 1}` for the first actor in the order.
+`StartCombat` calls `roll.SortedInititiave` to establish turn order, sets `g.mode = CombatMode`, and starts the first actor's turn (`startTurn(1)`: `IntentStartTurn` applied as its own operation).
 
-`StartExploration` calls `roll.SortedInititiave`, sets `g.mode = ExplorationMode`, and applies `TurnStarted` for the first actor. Called automatically when transitioning out of combat.
+`StartExploration` calls `roll.SortedInititiave`, sets `g.mode = ExplorationMode`, and starts the first actor's turn the same way. Called automatically when transitioning out of combat.
 
 A mode transition starts a new turn, so the first actor's budget resets and observers such as `Raging` see the turn start. Only the first actor's turn starts; everyone else's starts when `AdvanceTurn` reaches them. Loading never calls these (mode and order restore from `Game` params), so a load doesn't start a turn.
 
@@ -126,14 +135,13 @@ Both `EndCombat` and `EndExploration` are stubs with no cleanup logic yet.
 
 ## Trace Events (`events.go`)
 
-`RouteError` is a `trace.Event` with `SendToBridge() = true` — routing errors are player-visible in the log. Emitted via `g.sink.Emit(NewRouteError(err))` whenever `Route()` returns an error.
+`RouteError` is a `trace.Event` with `SendToBridge() = true` — routing errors are player-visible in the log. The server emits it on the turn's span when it refuses an intent or when `Apply` returns a resolver error.
 
 ---
 
 ## What Is Missing
 
 - **`EndCombat` / `EndExploration`** — stubs; no cleanup logic.
-- **Concentration check dispatch** — `DealDamage` events against a concentrating actor should trigger `ConcentrationCheck`.
 - **`NewGame` with no `Sink`** — panics on the first trace emit, because `MultiSink` holds the nil sink. Tests pass `trace.NopSink{}`.
 
 ---
@@ -141,4 +149,3 @@ Both `EndCombat` and `EndExploration` are stubs with no cleanup logic yet.
 ## Next Steps
 
 - Implement `EndCombat` with state cleanup (reset reactions, clear concentration, etc.).
-- Wire concentration check after `DealDamage` reduction when the target is concentrating.

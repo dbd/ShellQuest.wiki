@@ -25,9 +25,11 @@ The authoritative world state is `domain/state.State`. Each piece of state has e
 **Shared world state** — HP, position, an actor's effect and feature lists, equipment, inventory, XP — changes only through events and reducers:
 
 ```
-Resolve(Intent) -> []Event
+Resolve(Intent) -> Result{Events []Event, Next []Intent}
 Reduce(State, Event) -> []Event   // follow-ups, applied before the rest of the batch
 ```
+
+`Events` are the decided changes. `Next` holds follow-up intents (an attack's attack roll, a reaction's attack or spell), which `game.Apply` resolves later against the state the events and their reaction windows leave behind.
 
 No package outside `state` may mutate it.
 
@@ -54,7 +56,7 @@ All verbs go through the same resolution stages:
 
 1. Validate (legality, resources, targeting)
 2. Resolve (rolls/saves/outcomes)
-3. Emit Events (facts)
+3. Emit Events (decided changes) and follow-up intents
 4. Reduce (pure state transition)
 
 There is no separate "spell engine" or "attack engine".
@@ -140,7 +142,8 @@ internal/
     registry/     // Registry wrapping ClassRegistry, SpellRegistry; looked up by key
 
     items/        // Weapon, Armor, Equipable, Consumable interfaces; BaseItem, BaseWeapon, BaseArmor; ItemRegistry
-    rules/        // Derived-value queries: AC, SavingThrowBonus, Has*, CanReact, RelationBetween, IsHostile
+    rules/        // Derived-value queries: AC, SavingThrowBonus, Has*, PayError, Triggered,
+                  //   ReactionEligibility, ActivationEligibility, RelationBetween, IsHostile
     targeting/    // TargetMode, TargetSpec, Filter, Relation
 
     hooks/        // Hook interfaces only; never imports state; receives pre-computed values
@@ -152,14 +155,15 @@ internal/
       world/      // WorldGenerator, CellularAutomata, ConnectSpaces; uses domain/world.Space for placement
 
     roll/         // roll.Context, ExecuteD20(), SortedInitiative()
-    resolve/      // Unified intent pipeline: ResolveAttackIntent, ResolveActivateIntent, ResolveMoveIntent,
+    resolve/      // Unified intent pipeline: Route, Result{Events, Next}; ResolveAttackIntent,
+                  //   ResolveAttackRollIntent, ResolveCastIntent, ResolveActivateIntent, ResolveMoveIntent,
                   //   ResolveEquipIntent, ResolveReactIntent, ResolveEndTurnIntent; resolve.Ctx
 
-    controller/   // Controller interface (Act/React/Reroll/IsPlayer); AIController; PlayerController;
-                  //   ControllerCtx (Emit/Done/NextIntent callbacks); TurnCtx
+    controller/   // Controller interface (Act/React/Prompt/IsPlayer); AIController; PlayerController;
+                  //   ControllerCtx (Emit/Done/NextIntent callbacks); TurnCtx; ActivationOptions, ReactionOptions
 
-  game/           // Game (owns state, RNG, turn order, controllers); Server (run loop, processEvents,
-                  //   collectReactions, mode transitions); Snapshot; Command/ServerEvent channel types
+  game/           // Game (owns state, RNG, turn order, controllers; Apply drives operations and reaction
+                  //   windows); Server (run loop, pinning, mode transitions); Snapshot; Command/ServerEvent types
 
   adapters/
     save/         // SaveState, Reconstruct, Save, Load — converts between live state and savedata DTOs
@@ -303,16 +307,16 @@ An Intent is a request to perform an action.
 A domain event is a pipeline instruction — a validated decision about what should change.
 
 - Immutable
-- Small payload (IDs and values — never full objects or specs, except the validated item on `EquipItem` / `UnequipItem`; see Invariant 5)
-- Returned by resolvers as `[]events.Event`
+- Small payload (IDs and values — never full objects or specs, except the validated item on `EquipItem` / `UnequipItem`; see Invariant 5). Plain data such as `types.RollOutcome` is allowed; interfaces and mutable objects such as `roll.Context` are not
+- Returned by resolvers in `Result.Events`
 - Fed into `state.Reduce()` by `game` — drives all shared-state changes; `Reduce` then passes each event to every `OnEvent` feature
-- Also used by the controller to open reaction windows (e.g. `events.Attack` unconditionally triggers Shield/reaction opportunities even on a miss)
+- Also offered by `game.Apply` to every actor's controller as a possible reaction window (e.g. `events.Attack` carries the roll, so a hit opens Shield's `TriggerHitByAttack` window before the damage is resolved)
 
 ### Naming Convention
 
 Events use **present-tense verb phrases** (`DealDamage`, `ApplyEffect`, `GrantFeature`) — not past-tense. They describe what the reducer is instructed to do, not a historical fact. The event being in the pipeline IS the authoritative decision; the reducer materialises it into state.
 
-`events.Attack` is a valid domain event regardless of hit/miss — the reducer is a no-op for it, but the controller uses it to broadcast reaction-opportunity windows.
+`events.Attack` is a valid domain event regardless of hit/miss — the reducer is a no-op for it. It carries the attack's `OperationID` and `Roll` (a `types.RollOutcome` whose `DC` is the AC rolled against and whose `Success` is the hit), so a reaction can answer the roll before the follow-up `IntentAttackRoll` decides the damage.
 
 **Domain events are never "emitted" through a `trace.Sink`.** The resolver returns them as a value.
 
@@ -369,7 +373,9 @@ Action economy has two concerns kept deliberately separate:
 - **Usage** — tracked on `Actor.actionEconomy types.TurnBudget` (event-reduced; reset by `TurnStarted`, incremented by `TurnBudgetSpent`). Only `ActionsUsed`, `AttacksUsed`, `BonusActionUsed`, `ReactionUsed`, `MovementUsed` — no capacity fields.
 - **Capacity** — derived at query time by `rules.MaxActions`, `rules.MaxAttacks`, `rules.MaxMovement`. Features and effects will modify these when Extra Attack, Haste, etc. are implemented.
 
-`rules.Has*` functions (`HasAction`, `HasAttack`, `HasBonusAct`, `HasReaction`, `HasMovement`) combine derived capacity with stored usage. The controller calls these to gate what options are presented to the player — the resolver validates again as defense-in-depth. `rules.CanReact` is a separate function that additionally checks trigger geometry (e.g. `TriggerAfterMove` requires the initiator to be moving away from the reactor).
+`rules.Has*` functions (`HasAction`, `HasAttack`, `HasBonusAct`, `HasReaction`, `HasMovement`) combine derived capacity with stored usage, and `rules.PayError` gives the readable reason a cost can't be paid.
+
+Controllers build option lists with reasons: `controller.ActivationOptions` and `controller.ReactionOptions` list every option, each marked with why it can't be chosen right now. Both use the same side-effect-free checks the resolvers use, `rules.ActivationEligibility` and `rules.ReactionEligibility` (trigger via `rules.Triggered`, then the reaction budget, a reaction spell's slot, then the feature's `CanReact`), so a list and the resolver can't disagree. The resolver is the authority: it runs the check again on the option chosen and refuses it with the same reason.
 
 ---
 
@@ -482,13 +488,12 @@ Authoritative ordering:
 5. Feature hooks: `BeforeResolve`
 6. Resolve (dice rolls, saves)
 7. Feature hooks: `AfterResolve`
-8. Emit events
-9. Broadcast reaction-opportunity events (`AfterTargeted`, `AfterDamage`, `AfterLeaveThreatRange`, `AfterCast`, etc.)
-10. Collect reaction intents from eligible actors (one reaction per actor per trigger)
-11. Process each reaction through a full pipeline pass (steps 1–8)
-12. Reduce (outside resolver)
+8. Return `Result{Events, Next}`
+9. Reduce the events (outside resolver)
+10. Offer each event to every actor in turn order as a reaction window, applying each chosen reaction as a nested operation
+11. Resolve the follow-ups in `Next`, each as a nested operation
 
-The reaction dispatch loop (steps 9–11) lives in `game/server.go` (`processEvents` + `collectReactions`), not in the resolver — resolvers are stateless and only handle steps 1–8 for a single intent.
+Steps 9–11 live in `game.Apply`, not in the resolver — resolvers are stateless and only handle steps 1–8 for a single intent.
 
 ---
 
@@ -496,11 +501,10 @@ The reaction dispatch loop (steps 9–11) lives in `game/server.go` (`processEve
 
 Reactions are **event-driven response windows**, not pipeline interrupts.
 
-- After each domain event is reduced, `Server.processEvents` calls `reactionCtxFor(ev)` to check whether the event opens a reaction window (`Attack` → `TriggerAfterAttack`; `DealDamage` → `TriggerAfterDamage`; `Move` → `TriggerAfterMove`)
-- `Server.collectReactions` then iterates all actors, checks `hooks.Of[hooks.Reaction](actor.Hooks())` and `rules.CanReact`, and collects eligible reactions
-- All reactions — player and AI — are delivered through the same `ControllerCtx` callback route: `ctrl.React(ctx, turn, rctx)` calls `ctx.NextIntent()` to get the chosen reaction intent, then `ctx.Emit(i)` and `ctx.Done()`
-- Each collected reaction is routed through `game.Route(IntentReact)` → `ResolveReactIntent`, which dispatches `hooks.Of[hooks.Reaction]`, then emits `Negate` or attack events
-- Returned reaction events are prepended to the processing stack so they are applied before the next pending event
+- `game.Apply` reduces all of a result's events, then offers each one, in order, to every actor in turn order through `g.react`. `g.react` is the server's passthrough: it calls `ctrl.React(ctx, turn, ev)` and pins the reactor and the event on the `IntentReact` that comes back, refusing any other kind of intent
+- The controller decides whether `ev` opens a window for its actor: `controller.ReactionOptions` builds a `hooks.ReactionCtx` with `hooks.NewReactionCtx` and checks each `hooks.Reaction` with `rules.ReactionEligibility`. The triggers are `TriggerLeavesReach` (Opportunity Attack), `TriggerHitByAttack` (Shield) and `TriggerTookDamage`. The AI takes the first available option; the player is asked only when one is available
+- A chosen reaction is applied at once as a nested operation (`IntentReact` → `ResolveReactIntent`), so a later reactor sees what an earlier one did. `ResolveReactIntent` finds the selected feature, runs `rules.ReactionEligibility` again, spends the reaction and returns the feature's `Next`: an Opportunity Attack's `IntentAttack` (no cost — the reaction paid) or a reaction spell's `IntentCast`
+- A reaction changes the outcome by changing state before the follow-up resolves. Shield applies `Shielded` (+5 AC through `ModifyAC`) in the attack's window, and the `IntentAttackRoll` follow-up recomputes AC, so the same roll misses. There is no "negate" event
 
 ---
 
@@ -605,18 +609,18 @@ Progression logic lives across `rules`, `state`, `feature`, and `resolve` — th
 - Authoritative `*state.State`
 - Turn order and initiative (`CombatState`, `ExplorationState`)
 - Mode (`CombatMode` / `ExplorationMode`) and mode transitions
-- Dispatching intents to resolvers via `Route(intent)`
+- Driving each intent as one operation with `Apply(sink, intent)`: route it to its resolver, reduce the events, open their reaction windows, then apply the follow-ups (see Unified Resolver Pipeline)
 - Injecting `rand.RNG` into `resolve.Ctx`
 - Constructing and injecting `trace.Sink` (always a `MultiSink` wrapping the caller-supplied sink and an internal `CaptureSink` for the UI bridge)
-- Applying reducers via `Apply([]events.Event)`
 - Building snapshots for UI and save adapters
 - Holding a `Controller` per actor
 
 `game.Server` drives the game loop:
 
 - `Run()` alternates `runCombatTurn` / `runExplorationTurn` based on mode
-- `processEvents` applies each event, then calls `collectReactions` to handle any reaction windows opened by that event
-- After `Apply()`, `checkTransition()` fires — if all hostile actors are dead, the server transitions from `CombatMode` to `ExplorationMode`
+- Each action is read from the actor's controller, refused unless it is a controller intent (and, for an attack, paid for), pinned to the actor, and applied with `Game.Apply` under the turn's span
+- `react` is the game's reaction passthrough (`g.react`); the server only pins and refuses, it decides nothing about eligibility
+- After each turn, `checkTransition()` fires — if all hostile actors are dead, the server transitions from `CombatMode` to `ExplorationMode`
 - Snapshots and `EventSnapshot` / `EventReaction` server events are pushed to the UI after each turn step
 
 Domain remains pure.
@@ -629,8 +633,8 @@ Domain remains pure.
 type Controller interface {
     ID() types.ActorID
     Act(ctx ControllerCtx, turn TurnCtx) error
-    React(ctx ControllerCtx, turn TurnCtx, rctx hooks.ReactionCtx) error
-    Reroll(reason string) bool
+    React(ctx ControllerCtx, turn TurnCtx, ev events.Event) error
+    Prompt(prompt *types.PromptCtx)
     IsPlayer() bool
 }
 
@@ -648,12 +652,12 @@ Both AI and player controllers use the same `Act`/`React` + `ControllerCtx` rout
 
 Two implementations:
 
-- **`AIController`** — iterates available actions from `TurnCtx`, scores them, calls `ctx.Emit(intent)` + `ctx.Done()`; `Reroll` returns true
-- **`PlayerController`** — calls `ctx.NextIntent()` to receive the intent from the server's player input channel, then `ctx.Emit` + `ctx.Done()`; `Reroll` delegates to an injected callback that sends an `EventReroll` to the UI and waits for `IntentReroll`
+- **`AIController`** — iterates available actions from `TurnCtx`, calls `ctx.Emit(intent)` + `ctx.Done()`; takes the first available reaction; `Prompt` answers yes
+- **`PlayerController`** — sends the activation options through `ActionsFunc`, then calls `ctx.NextIntent()` to receive the intent from the server's player input channel; in a window with an available reaction it sends the options through `ReactionFunc` and waits for the answer; `Prompt` delegates to `PromptFunc`, which sends an `EventPrompt` to the UI and waits for `IntentPromptResponse`
 
 ### Why controller is in domain
 
-`controller` lives in `domain/` because `Reroll` directly affects roll outcomes and therefore game state. This is categorically different from `trace`, where every `Sink.Emit` call could be removed with no change to game results. Functional dependencies must be explicit in the import graph.
+`controller` lives in `domain/` because `Prompt` answers (Lucky, Tactical Mind) and reaction choices directly affect roll outcomes and therefore game state. This is categorically different from `trace`, where every `Sink.Emit` call could be removed with no change to game results. Functional dependencies must be explicit in the import graph.
 
 `controller` does **not** import `game` — the dependency flows one way: `game` → `domain/controller`.
 
@@ -856,7 +860,8 @@ If something does not fit this model, fix the model.
 - **Key** — stable content identifier
 - **Instance ID** — runtime identity
 - **Intent** — requested action
-- **Event** — fact
+- **Event** — instruction: a decided change the reducer applies; also offered as a reaction window
+- **Operation** — one intent applied by `game.Apply`, with its reaction windows and follow-ups nested under it; identified by an `OperationID`
 - **Reducer** — state transition
 - **Feature** — behavior provider; implements hook interfaces
 - **Effect** — lifecycle state; spawns features when applied
