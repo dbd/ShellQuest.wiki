@@ -4,7 +4,7 @@ Package: `internal/domain/registry`
 
 ## Purpose
 
-The registry package is the central lookup for content specs. It holds keyed specs (class definitions, spell definitions, etc.) that are loaded at startup and consulted by features, reducers, and resolvers at runtime. It is separate from `feature.Registry`, which holds behavior factories.
+The registry package is the central lookup for content specs. It holds keyed specs (class definitions, spell definitions, etc.) that are loaded from disk at startup and consulted by features, reducers, and resolvers at runtime. It also owns the loader. It is separate from `feature.Registry`, which holds behavior factories.
 
 ---
 
@@ -12,8 +12,8 @@ The registry package is the central lookup for content specs. It holds keyed spe
 
 | Registry | Package | Holds | Used by |
 |----------|---------|-------|---------|
-| `domain/registry.Registry` | `internal/domain/registry` | Content specs (ClassSpec, SpellSpec, etc.) | ClassRegistry, planned spec registries |
-| `feature.Registry` | `internal/domain/feature` | Feature factory functions | `state.State.Features`, spawned by reducers |
+| `domain/registry.Registry` | `internal/domain/registry` | Content specs (ClassSpec, SpellSpec, item templates, etc.) | Resolvers, rules, the state factory, controllers |
+| `feature.Registry` | `internal/domain/feature` | Feature factory functions | The state factory and reducers, to build feature instances |
 
 The `feature.Registry` answers "how do I construct a `FeatureRaging` behavior instance?" The `domain/registry.Registry` answers "what does the Barbarian class grant at level 3?"
 
@@ -21,30 +21,38 @@ The `feature.Registry` answers "how do I construct a `FeatureRaging` behavior in
 
 ## Registry Struct (`registry.go`)
 
-`Registry` holds sub-registries for each content type. `New()` constructs one and calls `RegisterAll()` on each sub-registry. Currently `ClassRegistry` and `SpellRegistry` are implemented; `ItemRegistry`, `FeatureRegistry`, `EffectRegistry`, and `SpeciesRegistry` are planned.
+`Registry` is the set of content registries: `Classes`, `Spells`, `Species`, `Backgrounds` and `Items`. `NewEmpty()` returns a set with nothing registered. Nothing is registered by Go code in production; `LoadDir` fills a set from the content directory.
 
-Controllers and the game server receive a `*Registry` for spec lookups.
+`GlobalRegistry` is the set the engine reads. It is a plain variable, nil until something assigns it:
 
----
+- `cmd/spsq` and `cmd/espsq` assign the set `LoadDir` returns.
+- Tests import `internal/testutil/fixtures`, whose `init` assigns a set built from a few static Go definitions.
 
-## ClassRegistry (`class_registry.go`)
-
-Maps `types.ClassKey` to `specs/class.ClassSpec`. `RegisterAll()` registers Barbarian, Fighter, and Wizard. `All()` returns all specs sorted by name. The registry is populated once at startup and is read-only thereafter.
-
----
-
-## SpellRegistry (`spell_registry.go`)
-
-Maps `types.SpellKey` to `specs/spell.SpellSpec`. `RegisterAll()` registers Fire Bolt, Magic Missile, Thunderwave, and Burning Hands. The spell resolver looks up specs via `GlobalRegistry.Spells.Get(key)` directly.
+There is no `init` in this package, so a package that reads `GlobalRegistry` without one of those gets a nil pointer.
 
 ---
 
-## Planned Registries
+## Sub-registries
 
-- **ItemRegistry** — default `types.ItemTemplate` values keyed by `types.ItemKey`, unifying the separate `items.Registry`. The template is the starting default only — callers apply modifications before calling `NewItem()`.
-- **FeatureRegistry (spec side)** — `FeatureSpec` for standalone features not tied to a class (e.g., Feat: Great Weapon Master). Distinct from `feature.Registry` which holds behavior factories.
-- **EffectRegistry** — specs for conditions: duration defaults, saving throw types, descriptions.
-- **SpeciesRegistry** — `SpeciesSpec` values keyed by `types.SpeciesKey`; needed for racial traits, movement speeds, size categories.
+| Field | Type | Key | Value |
+|-------|------|-----|-------|
+| `Classes` | `*ClassRegistry` | `types.ClassKey` | `specs/class.ClassSpec` |
+| `Spells` | `*SpellRegistry` | `types.SpellKey` | `specs/spell.SpellSpec` |
+| `Species` | `*SpeciesRegistry` | `types.SpeciesKey` | `specs/species.SpeciesSpec` |
+| `Backgrounds` | `*BackgroundRegistry` | `types.BackgroundKey` | `specs/background.BackgroundSpec` |
+| `Items` | `*items.Registry` | `types.ItemKey` | Item factory built from a `types.ItemTemplate` |
+
+The four spec registries share one shape: `Register` (an error on a duplicate key), `MustRegister`, `Get` and `All`. The item registry lives in `internal/domain/items`; see [Items](pkg-items.md).
+
+---
+
+## Loader (`load.go`, `check.go`)
+
+`LoadDir(dir, features)` reads a content directory into a new set. `features` is the feature registry, passed as the one-method `Features` interface (`Has(key)`) because `feature` imports this package.
+
+Each catalog is decoded with unknown fields rejected, then each entry is checked for typing and existence only: its keys are declared in `types`, the features it grants are registered, a class's eligible spells are in the loaded spell catalog at the listed level, and an item's category agrees with its spec (`CheckItemKind`, exported because the save adapter runs it on saved templates). An entry that fails a check is not registered.
+
+`LoadDir` collects every error across all catalogs and returns them joined, with no set. The layout, the JSON format and the full list of checks are in [Content catalogs](content-catalogs.md).
 
 ---
 
@@ -63,13 +71,12 @@ ClassSpec → LevelGrant{FeatureKey: FeatureRage}
 
 ## Registry in the Game Layer
 
-`*Registry` is passed to controllers via `TurnCtx` so they can look up class specs to inform decisions (e.g., "can this actor cast spells?"). Read-only from the controller's perspective.
+`*Registry` is passed to controllers via `TurnCtx` so they can look up class specs to inform decisions (e.g., "can this actor cast spells?"). Read-only from the controller's perspective. Resolvers, rules and `state.Factory.NewActor` read `GlobalRegistry` directly.
 
 ---
 
 ## What Is Missing
 
-- **ItemRegistry** — `items.Registry` is separate and not part of `GlobalRegistry` yet.
 - **FeatureRegistry (spec side)** — for standalone feats not tied to a class.
 - **EffectRegistry** — condition metadata (duration defaults, save types).
-- **SpeciesRegistry** — racial traits, movement speeds, size categories.
+- **Tests against shipped content** — `TestLoadDir_Shipped` checks that the shipped keys load; nothing plays the shipped definitions through the resolver.

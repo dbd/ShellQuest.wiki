@@ -34,10 +34,17 @@ High-level helper that converts live state into a `SaveFile` and calls `Save`. I
 ### Reconstruct
 
 Rebuilds a `*state.State` from a loaded `SaveFile`:
-1. Restores all atomic ID counters so new IDs don't collide with loaded ones.
-2. Creates a fresh state via the factory.
+1. Decodes every actor's params and checks its references (`checkActors`, below). On any error it returns before the next steps, so a save that cannot load leaves the ID counters untouched.
+2. Restores all atomic ID counters so new IDs don't collide with loaded ones.
 3. Regenerates the world from `WorldSpecDTO` (spec + seed) using `pcg_world.WorldGenerator` — the world is never stored as tile data, only as a reproducible spec.
-4. Reconstructs each actor via `state.Factory.NewActor` using the deserialized param maps — the same entry point as a new actor. Saved features keep their IDs; defaults and grants skip what the save already has; weapon and armor features are rebuilt from the equipped items.
+4. Creates a fresh state via the factory.
+5. Reconstructs each actor via `state.Factory.NewActor` using the decoded param maps — the same entry point as a new actor. Saved features keep their IDs; defaults and grants skip what the save already has; weapon and armor features are rebuilt from the equipped items.
+
+### Reference check
+
+`checkActors` builds nothing. For each actor it runs `entryToParams`, then `checkReferences` against the factory's registries: classes, known and prepared spells, species, background, inventory item keys, saved feature keys, and for each effect the feature its type spawns and the spell it names. Empty and unknown species and backgrounds are skipped, as is the demo Goblin species. A saved item template must pass `registry.CheckItemKind` and have the same `Category` as the loaded entry under its key.
+
+It collects every problem rather than stopping at the first, and returns one error listing each with its actor ID. See [Content catalogs](content-catalogs.md#saves) for what a content change does to an existing save.
 
 Returns the state and the raw `Game` params map for the caller to configure the server. The game params include `rng_seed` and `rng_state` (the RNG's hex-encoded position); passing them to `game.NewGame` restores the RNG so the dice sequence continues where it left off. A save without `rng_state` falls back to the seed.
 
@@ -47,11 +54,11 @@ Because Go's `encoding/json` decodes numbers as `float64` and structs as `map[st
 
 ### Tags
 
-`types.Tags` is a map keyed by the `Tag` interface, which `encoding/json` can't write, so the adapter converts it on both sides. The domain knows nothing about this; it only guarantees that every tag round-trips through `String()` and `types.TagFromString`.
+The adapter has no wrapper types for effects or item templates: the domain types write themselves, in the same form the content catalogs use. `types.Tags` marshals as a sorted array of tag keys, and enums such as effect types, durations, dice and rarities marshal as their names.
 
-- **Effects:** `actorToEntry` saves each effect as an `effectEntry`, which embeds `types.Effect` and shadows `GrantedProficiency` with a sorted `[]string` of tag keys.
-- **Item templates:** weapon and armor items save their `ItemTemplate` as the `"spec"` param. The adapter saves it as an `itemTemplateEntry` whose weapon and armor specs carry `Tags` as key lists. On load, `ApplyParams` (`HintItemTemplate`) replaces the registry template with the saved one, so a homebrew item keeps its own dice, AC and tags.
-- **Loading:** `entryToParams` rebuilds tags with `TagFromString`. An unknown key is an error, and `Reconstruct` fails rather than dropping the tag.
+- **Effects:** `actorToEntry` saves each `types.Effect` as it is, and `entryToParams` decodes the list back into `[]types.Effect`.
+- **Item templates:** weapon and armor items save their `types.ItemTemplate` as the `"spec"` param, and `decodeItemTemplate` decodes it on load. `ApplyParams` (`HintItemTemplate`) then replaces the registry template with the saved one, so a homebrew item keeps its own dice, AC and tags.
+- **Loading:** an unknown tag key or enum name is a decode error, and `Reconstruct` fails rather than dropping the value.
 
 ### Server Integration
 

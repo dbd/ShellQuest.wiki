@@ -144,14 +144,14 @@ The feature that consumes a resource spends it directly through the actor's pool
 ### Reactions — dispatched from `ResolveReactIntent`
 
 **`Reaction`** — three methods (see [Hooks](pkg-hooks.md#reaction)):
-- `ReactionSpec()` — trigger, display metadata, and the `Spell` a reaction spell casts.
+- `ReactionSpecs(ctx)` — contextual choices, each with trigger, display metadata, and an optional `Spell` key.
 - `CanReact(ctx)` — the feature's own conditions, as a player-facing error.
 - `React(ctx)` — returns `ReactionResult`.
 
 `ReactionResult.Next` is the work the reaction schedules, already paid for by the reaction. `Cancel: true` skips the reaction.
 
 - `OpportunityAttack` (`TriggerLeavesReach`) returns an `IntentAttack` with no cost. Every actor has one.
-- `SpellReaction` casts a spell whose casting time is a reaction (Shield, `TriggerHitByAttack`): it returns an `IntentCast` with no cost, as the class and at the slot level the reactor chose, targeting the reactor for a self-targeted spell. Like Opportunity Attack, every actor has one per registered reaction spell; it is only offered when the spell is prepared.
+- `SpellReaction` casts a spell whose casting time is a reaction (Shield, `TriggerHitByAttack`): it returns an `IntentCast` with no cost, as the class and at the slot level the reactor chose, targeting the reactor for a self-targeted spell. Every actor has one generic instance with no saved spell key. It discovers choices from prepared spells with `CostReaction`; each choice shares the feature ID and carries its own spell key. The intent carries the selected spell, class, and slot, which are validated before the reaction is spent. Version-1 saves containing per-spell instances retain the first instance ID and discard duplicate instances on restore.
 
 ---
 

@@ -176,13 +176,13 @@ Examples:
 ## Reaction
 
 `Reaction` has three methods:
-- `ReactionSpec()` — declares the trigger, display metadata, and `Spell`: the spell a reaction casts, so `rules.ReactionEligibility` offers it only when prepared and checks its slot before offering it (the cast resolver spends the slot).
+- `ReactionSpecs(ctx)` — lists contextual choices with trigger, display metadata, and an optional `Spell` key. Controllers supply `ctx.Reactor`; the resolver also supplies the selected `SpellKey`, class, and slot. Several choices can share a feature ID. `rules.ReactionEligibility` checks each candidate; the cast resolver spends the spell slot.
 - `CanReact(ctx)` — the feature's own conditions, as a player-facing `error`; side-effect-free. Called by `rules.ReactionEligibility` after the trigger, the reaction budget and the slot.
 - `React(ctx)` — returns `ReactionResult`.
 
 `ReactionResult` fields: `Next` — the work the reaction schedules, already paid for by the reaction: an Opportunity Attack's `IntentAttack` with no cost, a reaction spell's `IntentCast` with no cost. `Cancel: true` skips the reaction. A reaction changes an outcome only by changing state before the follow-up resolves (Shield's +5 AC before the attack roll stage); there is no negation.
 
-Examples: `OpportunityAttack` (`TriggerLeavesReach`), and `SpellReaction` — every actor has one per spell whose spec declares a `ReactionTrigger` (Shield: `TriggerHitByAttack`), offered only when the spell is prepared.
+Examples: `OpportunityAttack` (`TriggerLeavesReach`), and `SpellReaction` — every actor has one generic instance, offering prepared spells with `CostReaction` and a matching trigger (Shield: `TriggerHitByAttack`). The selected spell lives in the reaction intent, not the feature.
 
 ---
 

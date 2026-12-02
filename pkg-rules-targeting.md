@@ -82,7 +82,7 @@ Two package-level vars define which effects block which actions:
 
 The two eligibility checks are shared by the controllers, which list options, and the resolvers, which validate the one chosen, so the two can't disagree. They are side-effect-free — no spending, rolling, prompting or state change — and their errors are player-facing reasons.
 
-- `ReactionEligibility(reactor Reactor, h hooks.Reaction, rctx) (triggered bool, err error)` — `triggered` is false (and `err` nil) when the trigger doesn't match or the reaction spell `ReactionSpec.Spell` names isn't prepared; the reaction isn't relevant then. Otherwise `err` is the first unmet requirement: the reaction budget (`PayError(CostReaction)`), a slot of the spell's level or higher, then the feature's own `CanReact`. `Reactor` is `Caster` plus `PreparedSpells()`.
+- `ReactionEligibility(reactor Reactor, h hooks.Reaction, spec hooks.ReactionSpec, rctx) (triggered bool, err error)` — `triggered` is false (and `err` nil) when the trigger doesn't match or the reaction spell `ReactionSpec.Spell` names isn't prepared; the reaction isn't relevant then. Otherwise `err` is the first unmet requirement: the reaction budget (`PayError(CostReaction)`), a slot of the spell's level or higher, then the feature's own `CanReact`. `Reactor` is `Caster` plus `PreparedSpells()`. Before spending, `ValidateReactionSpellChoice` also checks that the selected class has the spell prepared and the exact chosen slot is valid and available.
 - `ActivationEligibility(actor Activator, a hooks.Activatable) error` — the cost in the feature's `ActivationSpec`, then its own `CanActivate` with `hooks.NewActivationCtx(actor)`.
 
 ### CanTarget

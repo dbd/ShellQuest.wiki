@@ -24,7 +24,7 @@ The `types.Item` base interface (from `internal/domain/types`) requires `Instanc
 
 ## Item Struct (`item.go`)
 
-`Item` wraps a `types.ItemTemplate` and generates an `ItemInstanceID` at construction time via `NewItem(spec)`. The caller modifies the template before passing it — all tags and attributes come from the template and do not change after construction. `NewWeapon` and `NewArmor` are typed constructors that validate the template before wrapping it.
+`Item` wraps a `types.ItemTemplate` and generates an `ItemInstanceID` at construction time via `NewItem(spec)`. The caller modifies the template before passing it — all tags and attributes come from the template and do not change after construction. `NewWeapon` and `NewArmor` are typed constructors that validate the template before wrapping it. An item's name starts as the template's `BaseName`, and that is also the default of its `"name"` param, so an item built without a saved name keeps it.
 
 `WeaponItem` and `ArmorItem` save their template as the `"spec"` param (`HintItemTemplate`). On load the registry builds the item from the template for its key, then `ApplyParams` replaces it with the saved template when there is one, so an item that differs from its registered template (homebrew dice, AC or tags) comes back as saved. Plain `Item`s have no `"spec"` and always load as their template.
 
@@ -36,23 +36,27 @@ The `types.Item` base interface (from `internal/domain/types`) requires `Instanc
 
 The item registry maps `types.ItemKey` to a `Factory func(params map[string]any, ctx Ctx) (types.Item, error)`. Factories deserialize instance-level overrides from the params map on top of the default template — this is the save/load path.
 
-`RegisterWeapons(r)` and `RegisterArmors(r)` register all SRD items into a provided registry. `r.RegisterTemplate(tmpl)` registers a factory for a plain item template (no weapon or armor spec); production has no plain-item content yet, so only tests use it. The registry is constructed and wired by the state factory on startup.
+`r.RegisterTemplate(tmpl)` registers a factory under `tmpl.Key` that builds a weapon, an armor or a plain item, depending on which spec the template carries; a template with both a weapon and an armor spec is an error. Each item built gets its own copy of the template. `Has(key)`, `Category(key)` and `Keys()` answer questions about what is registered without building an item; the save adapter uses the first two to check a save before loading it.
+
+The registry is the `Items` field of the registry set. `registry.LoadDir` fills it from `content/items/*.json`, and the state factory uses the one it is given, falling back to `registry.GlobalRegistry.Items`. `NewActor` builds every actor's Unarmed Strike from it, so the content must define `item.weapon.unarmed_strike`.
 
 ---
 
-## Weapons (`items/weapon/`)
+## Weapons (`content/items/weapon.json`)
 
-All SRD 5.2.1 weapons are implemented. Simple melee: Club, Dagger, Greatclub, Handaxe, Javelin, Light Hammer, Mace, Quarterstaff, Sickle, Spear. Simple ranged: Dart, Light Crossbow, Shortbow, Sling. Martial melee: Battleaxe, Flail, Glaive, Greataxe, Greatsword, Halberd, Lance, Longsword, Maul, Morningstar, Pike, Rapier, Scimitar, Shortsword, Trident, Warhammer, War Pick, Whip. Martial ranged: Blowgun, Hand Crossbow, Heavy Crossbow. Plus Unarmed Strike.
+All SRD 5.2.1 weapons are defined. Simple melee: Club, Dagger, Greatclub, Handaxe, Javelin, Light Hammer, Mace, Quarterstaff, Sickle, Spear. Simple ranged: Dart, Light Crossbow, Shortbow, Sling. Martial melee: Battleaxe, Flail, Glaive, Greataxe, Greatsword, Halberd, Lance, Longsword, Maul, Morningstar, Pike, Rapier, Scimitar, Shortsword, Trident, Warhammer, War Pick, Whip. Martial ranged: Blowgun, Hand Crossbow, Heavy Crossbow. Plus Unarmed Strike.
 
 Each weapon template sets damage dice, damage type, normal/long range, and property tags (Finesse, Light, Thrown, Versatile, Heavy, Reach, Two-Handed, Loading).
 
 ---
 
-## Armor (`items/armor/`)
+## Armor (`content/items/armor.json`)
 
-All SRD 5.2.1 armor types are implemented. Light: Padded, Leather, Studded Leather. Medium: Hide, Chain Shirt, Scale Mail, Breastplate, Half Plate. Heavy: Ring Mail, Chain Mail, Splint, Plate.
+All SRD 5.2.1 armor types are defined. Light: Padded, Leather, Studded Leather. Medium: Hide, Chain Shirt, Scale Mail, Breastplate, Half Plate. Heavy: Ring Mail, Chain Mail, Splint, Plate.
 
-Each armor template sets base AC, max DEX bonus (medium: +2, heavy: 0), minimum STR requirement, and stealth disadvantage flag.
+Each armor template sets base AC, minimum STR requirement, and stealth disadvantage flag.
+
+Every template sets `Category` to the weapon or armor item category to match its spec; the loader rejects one that does not. The format is in [Content catalogs](content-catalogs.md).
 
 ---
 

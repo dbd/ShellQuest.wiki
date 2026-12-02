@@ -24,6 +24,7 @@
 - [Items](pkg-items)
 - [Specs](pkg-specs)
 - [Registry](pkg-registry)
+- [Content Catalogs](content-catalogs)
 
 ### Orchestration
 - [Game & Server](pkg-game)

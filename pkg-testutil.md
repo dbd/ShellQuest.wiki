@@ -1,12 +1,35 @@
 # Testutil
 
-Packages: `internal/testutil`, `internal/testutil/dummies`, `internal/testutil/world`
+Packages: `internal/testutil`, `internal/testutil/dummies`, `internal/testutil/fixtures`, `internal/testutil/world`
 
 ## Purpose
 
 Test doubles and builders for domain tests. Production packages never import
 `internal/testutil`. `testutil/dummies` is also imported by the debug mains in `cmd/`,
 which are mechanic-testing harnesses, not a production entry point.
+
+---
+
+## Content Fixtures (`fixtures/`)
+
+Tests do not read `content/`. `fixtures` holds static Go definitions, one per file, and
+its `init` registers them in a new registry set and assigns it to
+`registry.GlobalRegistry`:
+
+| Kind | Definitions |
+|---|---|
+| Classes | `Barbarian()`, `Fighter()`, `Wizard()` |
+| Species | `Human()` |
+| Spells | `FireBolt()`, `BurningHands()`, `MagicMissile()`, `Shield()`, `Thunderwave()` |
+| Items | `TemplateUnarmedStrike()`, `TemplateDagger()`, `TemplateLongsword()`, `TemplateLeather()`, `TemplatePlate()` |
+
+`registry` has no `init` of its own, so a test package that builds a real actor or
+resolves a spell must import `fixtures`, with a blank import when it uses none of the
+definitions by name. Without it `GlobalRegistry` is nil and the test panics.
+
+The fixtures are a separate copy from the shipped JSON and can differ from it: the
+fixture Wizard lists only the five fixture spells, and there are no backgrounds. Only
+`registry`'s `TestLoadDir_*` tests load the real `content/` directory.
 
 ---
 
@@ -98,7 +121,7 @@ They work on both actors: `WithFeature` on the mock, `dummies.Actor().Feature` o
 
 `StubWeaponItem` and `StubArmorItem` are minimal `items.Weapon` / `items.Armor`
 implementations for mock-actor tests. Real-actor tests use real items
-(`items.NewWeapon(*weapon.TemplateDagger())`) or the default Unarmed Strike.
+(`items.NewWeapon(*fixtures.TemplateDagger())`) or the default Unarmed Strike.
 
 ---
 

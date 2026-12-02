@@ -28,6 +28,12 @@ wrong, bump `savedata.CurrentVersion` instead of writing a migration.
   lists, equipment, XP) still changes only through events and reducers. README
   Invariant 1 was rewritten with these rules in Phase 4.
 - **Content definitions load at runtime from disk** (Phase 6), validated at startup.
+- **One generic spell-reaction feature per actor** (Phase 6 Step 0), like Opportunity
+  Attack. It holds no spell key: it offers the actor's prepared spells that cost a
+  reaction and match the trigger, and the reaction intent carries the chosen spell. So
+  adding a reaction spell to the content needs no new feature. Version-1 saves that
+  hold one instance per spell keep the first instance's ID and drop the rest on load;
+  the save version stays 1.
 - **Events are instructions.** A reaction's events apply, as a nested operation, before
   the triggering action's follow-ups. The README glossary says so ("Event — instruction").
   `events.Negate` was deleted in Phase 5: a reaction changes an outcome by changing state
@@ -99,11 +105,13 @@ phase lands. Only Phase 1 is detailed below.
 | 4 ✅ | 5 | Owned-state rules written down and applied: spend close to the consumer; one mutation path per piece of state. Rage maintenance per SRD 5.2.1 through a general `OnEvent` observer hook dispatched from `state.Reduce`; `Raging` owns a saved `extended` flag; Heavy armor ends Rage; Bonus Action extension; activation checks the turn budget and the snapshot lists only available activations; server-built turn flags removed; mode transitions start a turn. See [v3-phase4-owned-state.md](v3-phase4-owned-state.md), which superseded the earlier Opportunity Attack `used` flag approach (that followed the 2014 rule). Concentration and Rage end on the owner's death or Incapacitated through `OnEvent` (Step 8) | Rage lasts through the turn it starts on, is extended by an attack roll or a Bonus Action on later turns, and ends otherwise; an opportunity attack on an enemy's turn doesn't extend it; Heavy armor ends it at once; same results after save/load mid-rage; README Invariant 1 rewritten |
 | 5 ✅ | 4 | Staged resolution, proven with Shield (see Decisions → Resolution and interruption). The design must also cover Counterspell (5b), which exercises nesting and interruption harder than attacks do. `ResolveAttackIntent` rolls and decides the hit, then returns `events.Attack` (the attack's window) plus an `IntentAttackRoll` follow-up instead of running hit-dependent hooks. `OnHit` moves out of `rollAttack()`. After reactions apply, `game.Apply` routes the follow-up to `ResolveAttackRollIntent`, which re-checks the **original** roll against current defenses. Only a hit that stands runs `OnHit`, the damage hooks, the concentration check and their consequences. Shield applies `Shielded`, whose feature adds +5 through `ModifyAC` until the start of the defender's next turn; it changes defenses and doesn't negate. Spell attacks follow the same split (`IntentSpellAttack`). Every applied event is offered as a window; the specific triggers are `TriggerHitByAttack` (Shield), `TriggerLeavesReach` (Opportunity Attack) and `TriggerTookDamage`. README glossary fixed. Nested reaction UI is out of scope. See [v3-phase5-staged-resolution.md](v3-phase5-staged-resolution.md) | Shield prevents hit-dependent hooks and damage without rerolling the attack (total below AC+5); the hit stands when the total ≥ AC+5 or Shield is declined; no prompt from the prevented damage or concentration work fires for a hit Shield turned into a miss (a Lucky prompt on the attack roll itself, before the window, is still allowed); Shield's AC bonus applies to later attacks until the defender's next turn; the window opens once per attack |
 | 5b | 4 | Counterspell on the Phase 5 operation stack. Needs Wizard progression and spell content up to level 5 first. Beginning a cast opens a casting reaction window before spell effects run. Counterspell resolves as a nested cast and forces the target caster's CON save; on a failure the targeted cast is interrupted and its effects never run. Counterspell can target Counterspell. An interrupted Counterspell never forces its save. Split `ResolveCastIntent`: the first stage returns `TurnBudgetSpent` and `SpellCast` plus the casting window. A follow-up intent in `Next` returns the per-target saves and effects (`resolve/spell.go`), so nothing is rolled or prompted for a countered spell. Slot timing is then just where `SpellSlotUsed` sits: in the first stage (slot lost on interrupt) or in the follow-up (slot kept). Pick the side that matches the SRD 5.2.1 text | A counterspelled cast has no effect and its action is spent; slot outcome matches the SRD 5.2.1 text; a successful save lets the cast continue; Counterspell targeting Counterspell interrupts only the identified cast; nested operations resolve before their parents |
-| 6 | 1 (content) | Balance values, weapons, species, spell parameters, progression and resource tables load from validated files on disk, referencing Go mechanics by key | Adding a weapon or adjusting a resource table requires no rebuild |
+| 6 ✅ | 1 (content) | Items, species, backgrounds, classes and spells load from validated files on disk, referencing Go mechanics by key; no Go file defines one. Resource capacity tables and other balance values that live in feature code stay in Go. Done ahead of 5b. See [v3-phase6-content-catalogs.md](v3-phase6-content-catalogs.md) | The existing supported definitions load from disk and can be corrected without a rebuild; a save that refers to content the directory does not supply fails before anything is restored |
 
 ### Proof slice (must pass before porting the rest of the catalog)
 
-Built up across Phases 1–5:
+Built up across Phases 1–5. Phase 6 moved the definitions that already existed to disk
+before Phase 5b; that is a change of where they live, not a port of new content. The
+Counterspell item below is still outstanding, and new catalog content waits on it.
 
 - Optional reroll accepted and declined (Lucky / Tactical Mind with scripted prompts).
 - A reaction (Shield) changes a pending attack outcome without hit-dependent hooks running.
@@ -175,7 +183,7 @@ returns `GrantFeature{ClassKey: spec.Key}` for that level's grants, and both
 - Create any missing pool listed in `spec.Resources` with `Used = 0`.
 - Update `Uses` (capacity) for the new level. Capacity tables currently live in each
   feature's `OnRest`; move them to a per-resource capacity function keyed by `ResourceKey`
-  and class level, which Phase 6 later turns into data.
+  and class level.
 - **Never reset `Used` on an existing pool.** Leveling up must not replenish resources.
 
 Tests: a Fighter who levels into the class has an initialized `ResourceSecondWind`. A

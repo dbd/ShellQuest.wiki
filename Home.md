@@ -125,6 +125,7 @@ internal/
   savedata/       // Wire format only: SaveFile, IDCounters, ActorEntry, WorldSpecDTO (no domain types)
 
   testutil/       // Test stubs: Actor, MockFeatureManager, MockEffectManager, FixedRNG, SeqRNG
+                  //   fixtures/ holds the Go content definitions tests register as the global registry
 
   domain/
     types/        // Stable primitives: IDs, Stats, ActionCost, TurnBudget, Tags, keys, Pos, Distance, Duration
@@ -134,12 +135,15 @@ internal/
     events/       // Domain pipeline events: Attack, DealDamage, ApplyEffect, GrantFeature, Move, etc.
     intent/       // Intent types: IntentAttack, IntentActivate, IntentMove, IntentReact, IntentEndTurn, etc.
 
-    specs/
-      class/      // ClassSpec interface + SRD class definitions (e.g. BarbariamSpec)
-      spell/      // SpellSpec interface + SRD spell definitions (planned)
+    specs/        // Spec structs only; the definitions are JSON under content/
+      class/      // ClassSpec, LevelGrant
+      spell/      // SpellSpec, SpellMove
+      species/    // SpeciesSpec
+      background/ // BackgroundSpec
 
     faction/      // Group interface, builtin groups (Goblin, Bandit, Adventurer…), Lookup
-    registry/     // Registry wrapping ClassRegistry, SpellRegistry; looked up by key
+    registry/     // Registry set (classes, spells, species, backgrounds, items); GlobalRegistry;
+                  //   LoadDir reads and checks a content directory
 
     items/        // Weapon, Armor, Equipable, Consumable interfaces; BaseItem, BaseWeapon, BaseArmor; ItemRegistry
     rules/        // Derived-value queries: AC, SavingThrowBonus, Has*, PayError, Triggered,
@@ -171,8 +175,11 @@ internal/
   ui/
     tui/          // BubbleTea TUI: model, render, map view, sidebar, log feed, targeting, reactions, reroll
 
+content/          // Item, species, background, class and spell definitions as JSON; read at startup
+
 cmd/
   spsq/           // Main game binary
+  espsq/          // Ebitengine game binary
   printworld/     // Dev tool: generate and render a world
   logtail/        // Dev tool: tail trace log output
 ```
@@ -192,7 +199,7 @@ cmd/
 - `events` → `types`
 - `intent` → `types`
 - `specs/*` → `types`
-- `registry` → `specs/*`, `types`
+- `registry` → `specs/*`, `items`, `types`
 - `faction` → `types`
 - `rules` → `types`, `faction`, `targeting`, `items`, `specs/class`
 - `trace` → stdlib only
@@ -205,7 +212,7 @@ cmd/
 - `controller` → `types`, `state`, `registry`, `intent`, `rules`, `targeting`, `hooks`, `trace`
 - `procedural/world` → `domain/world`, `types`, `rand`
 - `game` → `domain/*`, `trace`, `rand`, `savedata`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
-- `adapters/save` → `game`, `state`, `world`, `types`, `savedata`, `rand`, `procedural/world`
+- `adapters/save` → `state`, `world`, `types`, `registry`, `feature`, `effect`, `faction`, `savedata`, `rand`, `procedural/world`
 - `ui/tui` → `game` (type assertions on log event structs only), `trace`, `types`; communicates via `Command`/`ServerEvent` channels
 - **Domain must never import adapters or ui**
 - **Only `game` (and `procedural/*`) injects a concrete `rand.RNG` — core domain packages never import `internal/rand` directly**
@@ -518,21 +525,15 @@ All game mechanics, features, spells, effects, conditions, and rules **must stri
 
 ## Specs Are Data Only
 
-All content specs live in:
+The spec structs live in:
 
 ```
 domain/specs/*
 ```
 
-They do not execute logic.
+They do not execute logic. `ClassSpec`, `SpellSpec`, `SpeciesSpec` and `BackgroundSpec` exist; items use `types.ItemTemplate`.
 
-### Examples
-
-- `SpellSpec`
-- `FeatureSpec`
-- `EffectSpec`
-- `SpeciesSpec`
-- `ClassSpec`
+The definitions are not Go. They are JSON files under `content/`, read at startup by `registry.LoadDir` and checked for typing and existence. A definition refers to mechanics by key: a class grants `feature.barbarian.rage`, and the Go feature registered under that key supplies the behavior. Adding or correcting a definition needs no rebuild; a new key or a new mechanic does. See [Content catalogs](content-catalogs.md).
 
 ---
 
@@ -567,12 +568,13 @@ State is persisted as a **snapshot**.
 `internal/adapters/save` owns the conversion between live state and those DTOs:
 
 - `SaveState` — serializes live `*state.State` + world to a `SaveFile` and writes it to disk
-- `Reconstruct` — rebuilds `*state.State` from a loaded `SaveFile`: restores ID counters, regenerates the world from the saved spec+seed, reconstructs actors via the factory
+- `Reconstruct` — rebuilds `*state.State` from a loaded `SaveFile`: checks that every saved reference resolves against the loaded content and registered features, then restores ID counters, regenerates the world from the saved spec+seed, and reconstructs actors via the factory
 - `Save` / `Load` — raw JSON marshal/unmarshal with version check
 
 Save/load rules:
 - All state fields are simple types or structs of simple types
-- Keys (`FeatureKey`, `EffectKey`, etc.) are stored — never full spec objects
+- Keys (`FeatureKey`, `EffectKey`, etc.) are stored — never full spec objects. Weapon and armor items are the exception: they store their template, because items are variable content
+- A save that refers to content the loaded directory does not supply fails to load, with every missing reference listed, before anything is restored
 - On load, factories reconstruct `[]feature.Feature` and `[]effect.Effect` from keys + instance data
 - Cached hook/lifecycle slices are rebuilt by calling `feature.Manager.Add` / `effect.Manager.Add` for each loaded instance — never deserialized directly
 - Ephemeral per-turn data (`UsedThisTurn bool`) is reset at turn boundaries via events, not at load time
