@@ -86,12 +86,12 @@ The server wires three callbacks after construction; `PlayerController` itself n
 `Act` calls `nextIntent` to decide what to do, then `ctx.Emit` + `ctx.Done`. If no intent is returned, the AI emits `IntentEndTurn`.
 
 `nextIntent` uses a distance-based combat strategy:
-1. Call `world.ClosestActors` to get candidates sorted by Chebyshev distance, ties broken by `ActorID` — fully deterministic.
+1. Call `State.Area.ClosestActors` to get candidates sorted by Chebyshev distance, ties broken by `ActorID` — fully deterministic.
 2. Walk candidates: skip dead actors; pick the first one where `targeting.FilterEnemies.Allows(rules.RelationBetween(actor, candidate))` is true.
 3. Gate on `rules.HasAction` and `rules.HasAttack` — return nil if either is exhausted.
 4. Check distance to target:
    - Within melee range (`distance <= 1`) or the weapon's long range → emit `IntentAttack` with `Cost: [CostAction, CostAttack]`. The controller names the cost; the resolver checks and spends it.
-   - Out of range and movement available → use `World.Path` to navigate one tile toward the target (`IntentMove`).
+   - Out of range and movement available → use `Area.Path` to navigate one tile toward the target (`IntentMove`).
    - No movement left → return nil (end turn).
 
 `React` takes `FirstAvailable(ReactionOptions(turn, ev))` and emits an `IntentReact` for it, or nothing. A reaction spell is cast as the first class in the option's `Classes`, at the lowest slot it has left at or above the spell's level (`lowestSlot`).

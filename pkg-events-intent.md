@@ -50,7 +50,7 @@ All events implement `Event` (a single `EventKind() string` method). The kind st
 
 There is no negate event: a reaction changes an outcome by changing state (Shield's +5 AC) before the follow-up resolves.
 
-**Move:** `Move` — carries from-pos and to-pos; position lives on the world, not the actor.
+**Move:** `Move` — carries from-pos and to-pos; position lives on the area, not the actor.
 
 ---
 

@@ -10,7 +10,7 @@ The state package owns the authoritative in-memory representation of a game inst
 
 ## State Struct
 
-`State` holds the actor map, the feature behavior registry (factory for constructing feature instances by key), the `*world.World` (authoritative actor positions), a `WorldSpec types.WorldGenerationSpec` (the spec used to generate the world — stored so save/load can regenerate it deterministically from spec + seed), and the injected `trace.Sink`. Constructed via `Factory.NewState(cfg)`.
+`State` holds the actor map, the feature behavior registry (factory for constructing feature instances by key), the `Area *area.Area` (authoritative actor positions), an `AreaSpec types.AreaGenerationSpec` (the spec used to generate the area — stored so save/load can regenerate it deterministically from spec + seed), and the injected `trace.Sink`. Constructed via `Factory.NewState(cfg)`, which returns an error when `cfg.Area` is nil; there is no default map.
 
 ---
 
@@ -66,7 +66,7 @@ The key reducers:
 
 **`reduceTurnBudgetSpent`** — dispatches to the appropriate `use*` method based on `ev.Cost` (`useAction`, `useBonusAction`, `useAttack`, `useReaction`, `useMovement`).
 
-**`reduceMove`** — calls `s.World.PlaceActor` (positions live on the world, not the actor).
+**`reduceMove`** — calls `s.Area.PlaceActor` (positions live on the area, not the actor).
 
 **`reduceEquipItem`** — calls `equipItem` with `ev.Item.ID()`: looks up the item in the actor's own inventory, spawns a weapon or armor feature, sets the item's granted-feature reference, and links the item on the corresponding `ActorEquipment` field (`Weapon` or `Armor`). A nil `ev.Item`, or an item not in the inventory, does nothing. `reduceUnequipItem` mirrors it.
 

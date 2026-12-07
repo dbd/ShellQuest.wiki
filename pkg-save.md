@@ -5,19 +5,19 @@ Packages: `internal/adapters/save`, `internal/savedata`
 
 ## Purpose
 
-These two packages implement JSON save/load for the game state. `savedata` defines the wire format (plain structs with JSON tags, no domain types). `adapters/save` owns the conversion between live `*state.State` / `*world.World` and those DTOs, and handles JSON marshaling to/from disk.
+These two packages implement JSON save/load for the game state. `savedata` defines the wire format (plain structs with JSON tags, no domain types). `adapters/save` owns the conversion between live `*state.State` / `*area.Area` and those DTOs, and handles JSON marshaling to/from disk.
 
 ---
 
 ## savedata
 
-Defines `SaveFile` — the top-level JSON envelope holding a version field, a `Game` params map, `IDCounters` (one uint64 per ID type so counters can be restored after load), an `Actors` slice of flat param maps, and a `WorldDTO`.
+Defines `SaveFile` — the top-level JSON envelope holding a version field, a `Game` params map, `IDCounters` (one uint64 per ID type so counters can be restored after load), an `Actors` slice of flat param maps, and an `AreaSpecDTO` under the `area` key.
 
 `CurrentVersion = 1`. `Load` returns an error on mismatch.
 
 `ActorEntry.Params` is a flat `map[string]any` produced by `actor.ToParams()`. Each key corresponds to one of the actor's serializable fields (`id`, `name`, `hp`, `features`, `effects`, etc.).
 
-`WorldDTO` serializes the four world maps (`Opaque`, `Blocked`, `ActorPos`, `Occupant`) as slices of simple `{X, Y}` / `{ActorID, Pos}` entries.
+`AreaSpecDTO` stores the area's generation spec (`Width`, `Height`, `FillRatio`, `Iterations`, `Algo`, `Seed`) and the two actor maps (`ActorPos`, `Occupant`) as slices of simple `{ActorID, Pos}` entries. Tiles are not stored; load regenerates them from the spec.
 
 ---
 
@@ -29,14 +29,14 @@ Defines `SaveFile` — the top-level JSON envelope holding a version field, a `G
 
 ### SaveState
 
-High-level helper that converts live state into a `SaveFile` and calls `Save`. It serializes each actor via `actor.ToParams()`, converts the world via `WorldToDTO`, and stores the ID counters.
+High-level helper that converts live state into a `SaveFile` and calls `Save`. It serializes each actor via `actor.ToParams()`, converts the area via `areaToSpecDTO`, and stores the ID counters.
 
 ### Reconstruct
 
 Rebuilds a `*state.State` from a loaded `SaveFile`:
 1. Decodes every actor's params and checks its references (`checkActors`, below). On any error it returns before the next steps, so a save that cannot load leaves the ID counters untouched.
 2. Restores all atomic ID counters so new IDs don't collide with loaded ones.
-3. Regenerates the world from `WorldSpecDTO` (spec + seed) using `pcg_world.WorldGenerator` — the world is never stored as tile data, only as a reproducible spec.
+3. Regenerates the area from `AreaSpecDTO` (spec + seed) using `pcg_area.Generator` — the area is never stored as tile data, only as a reproducible spec.
 4. Creates a fresh state via the factory.
 5. Reconstructs each actor via `state.Factory.NewActor` using the decoded param maps — the same entry point as a new actor. Saved features keep their IDs; defaults and grants skip what the save already has; weapon and armor features are rebuilt from the equipped items.
 

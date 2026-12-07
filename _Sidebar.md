@@ -18,7 +18,7 @@
 - [Effect](pkg-effect)
 
 ### World & Content
-- [World](pkg-world)
+- [Area](pkg-area)
 - [Procedural Generation](pkg-procedural)
 - [Faction](pkg-faction)
 - [Items](pkg-items)

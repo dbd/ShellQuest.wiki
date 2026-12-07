@@ -12,7 +12,7 @@ The client package translates player input into game commands and converts serve
 
 ### Client (`client.go`)
 
-`Client` holds the player actor IDs, the `cmds`/`evts` channels, the current actor ID, a current `Frame`, a cached `*world.World`, and a `Sink` for logging. `New(playerIDs, cmds, evts, sink)` constructs it and immediately sends `CommandJoin` to receive the initial snapshot.
+`Client` holds the player actor IDs, the `cmds`/`evts` channels, the current actor ID, a current `Frame`, a cached `*area.Area`, and a `Sink` for logging. `New(playerIDs, cmds, evts, sink)` constructs it and immediately sends `CommandJoin` to receive the initial snapshot.
 
 ### Frame
 
@@ -47,7 +47,7 @@ type Frame struct {
 
 Options are `types.FeatureOption` values built by the player controller; the client only carries them. `FeatureItem` wraps one for a Bubbletea list: an unavailable option shows "Unavailable: <reason>" as its description and can't be chosen.
 
-`MapFrame` carries the glyph grid, width/height, actor positions, and a live `*world.World` pointer for spatial queries. The client caches the world and regenerates it from the `WorldGenerationSpec` only when the spec changes — regeneration uses `pcg_world.WorldGenerator` with the saved seed.
+`MapFrame` carries the glyph grid, width/height, actor positions, and a live `*area.Area` pointer for spatial queries. The client caches the area and regenerates it from the `AreaGenerationSpec` only when the spec changes — regeneration uses `pcg_area.Generator` with the saved seed.
 
 ### Sending Commands
 
@@ -112,7 +112,7 @@ When `frame.TargetingPending` is true, a target list popup is shown. It renders 
 ### Sidebar, Map View, Log Panel
 
 - **Sidebar** — lists actors in initiative order with name, HP, and equipped items.
-- **Map View** — renders the glyph grid from `frame.Map.Glyphs`. Uses `tui.GetWallBorderCharacter` for box-drawing wall tiles from the cached world.
+- **Map View** — renders the glyph grid from `frame.Map.Glyphs`. Uses `tui.GetWallBorderCharacter` for box-drawing wall tiles from the cached area.
 - **Log Panel** — viewport-based scrollable log; newest entries at the bottom.
 
 ---

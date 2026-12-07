@@ -122,7 +122,7 @@ internal/
 
   trace/          // Event interface, EventRaw, Sink interface, levels, scopes, all sink types
 
-  savedata/       // Wire format only: SaveFile, IDCounters, ActorEntry, WorldSpecDTO (no domain types)
+  savedata/       // Wire format only: SaveFile, IDCounters, ActorEntry, AreaSpecDTO (no domain types)
 
   testutil/       // Test stubs: Actor, MockFeatureManager, MockEffectManager, FixedRNG, SeqRNG
                   //   fixtures/ holds the Go content definitions tests register as the global registry
@@ -154,9 +154,10 @@ internal/
     feature/      // Feature interface, Manager (ordered feature list), Registry; class/ and effects/ subdirs
     effect/       // Effect Manager, FeatureTypeKeyForEffect mapping
 
-    world/        // World struct, tiles, LOS, A* pathfinding, spatial queries; Space (flood-fill, wall distances)
+    area/         // Area struct, tiles, LOS, A* pathfinding, spatial and AoE queries; Space (flood-fill, wall distances)
     procedural/
-      world/      // WorldGenerator, CellularAutomata, ConnectSpaces; uses domain/world.Space for placement
+      area/       // Generator, GeneratedArea, ConnectSpaces, post processors; uses domain/area.Space for placement
+      gridgen/    // Grid generators: CellularAutomata on a types.Grid[bool]
 
     roll/         // roll.Context, ExecuteD20(), SortedInitiative()
     resolve/      // Unified intent pipeline: Route, Result{Events, Next}; ResolveAttackIntent,
@@ -180,7 +181,7 @@ content/          // Item, species, background, class and spell definitions as J
 cmd/
   spsq/           // Main game binary
   espsq/          // Ebitengine game binary
-  printworld/     // Dev tool: generate and render a world
+  printarea/      // Dev tool: generate and render an area
   logtail/        // Dev tool: tail trace log output
 ```
 
@@ -210,9 +211,10 @@ cmd/
 - `resolve` → `intent`, `state`, `events`, `types`, `registry`, `rules`, `feature`, `effect`, `hooks`, `dice`, `items`, `roll`, `controller`
 - `progression` → `types`, `state`, `events`, `registry` (planned)
 - `controller` → `types`, `state`, `registry`, `intent`, `rules`, `targeting`, `hooks`, `trace`
-- `procedural/world` → `domain/world`, `types`, `rand`
+- `procedural/area` → `domain/area`, `procedural/gridgen`, `types`, `rand`
+- `procedural/gridgen` → `types`, `rand`
 - `game` → `domain/*`, `trace`, `rand`, `savedata`; injects `rand.RNG` and `trace.Sink` into `resolve.Ctx`
-- `adapters/save` → `state`, `world`, `types`, `registry`, `feature`, `effect`, `faction`, `savedata`, `rand`, `procedural/world`
+- `adapters/save` → `state`, `area`, `types`, `registry`, `feature`, `effect`, `faction`, `savedata`, `rand`, `procedural/area`
 - `ui/tui` → `game` (type assertions on log event structs only), `trace`, `types`; communicates via `Command`/`ServerEvent` channels
 - **Domain must never import adapters or ui**
 - **Only `game` (and `procedural/*`) injects a concrete `rand.RNG` — core domain packages never import `internal/rand` directly**
@@ -233,7 +235,8 @@ Cycles are a design failure.
 
 - `Actors map[ActorID]*Actor` — authoritative actor map
 - `Features feature.Registry` — feature factory registry; consulted by reducers when effects spawn features
-- `World *world.World` — spatial state (actor positions, tile map)
+- `Area *area.Area` — spatial state (actor positions, tile map)
+- `AreaSpec types.AreaGenerationSpec` — the spec the area was generated from, so save/load can regenerate it
 - `Sink trace.Sink` — observability sink injected by `game`
 
 Each `Actor` contains:
@@ -563,12 +566,12 @@ Example:
 
 State is persisted as a **snapshot**.
 
-`internal/savedata` defines the wire format (`SaveFile`, `IDCounters`, `ActorEntry`, `WorldSpecDTO`) using only stdlib types and JSON tags. It has no domain imports.
+`internal/savedata` defines the wire format (`SaveFile`, `IDCounters`, `ActorEntry`, `AreaSpecDTO`) using only stdlib types and JSON tags. It has no domain imports.
 
 `internal/adapters/save` owns the conversion between live state and those DTOs:
 
-- `SaveState` — serializes live `*state.State` + world to a `SaveFile` and writes it to disk
-- `Reconstruct` — rebuilds `*state.State` from a loaded `SaveFile`: checks that every saved reference resolves against the loaded content and registered features, then restores ID counters, regenerates the world from the saved spec+seed, and reconstructs actors via the factory
+- `SaveState` — serializes live `*state.State` + area to a `SaveFile` and writes it to disk
+- `Reconstruct` — rebuilds `*state.State` from a loaded `SaveFile`: checks that every saved reference resolves against the loaded content and registered features, then restores ID counters, regenerates the area from the saved spec+seed, and reconstructs actors via the factory
 - `Save` / `Load` — raw JSON marshal/unmarshal with version check
 
 Save/load rules:
@@ -675,7 +678,7 @@ The one permitted exception: `ui/tui` may import `game` solely to perform type a
 
 # Snapshot / View Layer
 
-`game.Snapshot` and its sub-structs (`ActorSnapshot`, `CombatSnapshot`, `ExplorationSnapshot`, `WorldSnapshot`) are the data contract between the game loop and the UI. These live in `internal/game/snapshot.go`.
+`game.Snapshot` and its sub-structs (`ActorSnapshot`, `CombatSnapshot`, `ExplorationSnapshot`, `AreaSnapshot`) are the data contract between the game loop and the UI. These live in `internal/game/snapshot.go`.
 
 View structs derive from:
 

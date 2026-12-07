@@ -123,7 +123,7 @@ The two eligibility checks are shared by the controllers, which list options, an
 
 ### TargetSpec
 
-`TargetSpec` describes valid targeting for an ability: `TargetMode` (none, self, actor, tile, area), `RangeNormal`, `RangeLong` (in tiles), `RequiresLOS`, `Filter`, `AllowDead`, and a `World` reference for spatial queries. Attached to `ActivationSpec` and weapon items. Consulted by `rules.CanTarget` and the client targeting UI.
+`TargetSpec` describes valid targeting for an ability: `TargetMode` (none, self, actor, multi-actor, tile, AoE), `RangeNormal`, `RangeLong` (in tiles), `RequiresLOS`, `LOEExempt`, `Filter`, `AllowDead`, `UniqueTargets`, an `Area` for spatial queries, and `AoE` (`types.AoESpec`: the shape and size of an area of effect). Attached to `ActivationSpec` and weapon items. Consulted by `rules.CanTarget` and the client targeting UI.
 
 ---
 

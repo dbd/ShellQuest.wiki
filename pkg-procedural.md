@@ -1,51 +1,54 @@
-# Procedural World Generation
+# Procedural Generation
 
-Package: `internal/domain/procedural/world`
+Packages: `internal/domain/procedural/area`, `internal/domain/procedural/gridgen`
 
 ## Purpose
 
-Generates playable dungeon maps at runtime using configurable algorithms. The output is a `domain_world.World` (the same authoritative world type used at runtime) plus spatial metadata: detected open spaces, wall-distance maps, and center points. A separate `GeneratedWorld` type wraps those results and carries the corridor-carving logic that connects isolated spaces.
+Generates playable dungeon maps at runtime using configurable algorithms. `gridgen` produces and transforms `types.Grid` values; `procedural/area` turns a grid into a `*area.Area` (the same authoritative area type used at runtime) plus spatial metadata: detected open spaces, wall-distance maps, and center points. `GeneratedArea` wraps those results and carries the corridor-carving logic that connects isolated spaces.
+
+Procedural code uses integer math only, so the same seed gives the same map on every platform.
 
 ---
 
-## Entry Point (`world.go`)
+## Entry Point (`procedural/area/area.go`)
 
-`WorldGenerationSpec` holds the parameters: `Width`, `Height`, `FillRatio` (fraction of tiles seeded as walls before smoothing), `Iterations` (CA smoothing passes), and `Algo` (currently only `WorldCellularAutomata`).
+`types.AreaGenerationSpec` (in `types/pcg.go`) holds the parameters: `Width`, `Height`, `FillRatio` (per mille of tiles seeded as walls before smoothing; `400` is 40%), `Iterations` (CA smoothing passes), `Algo` (currently only `AreaCellularAutomata`), `Seed`, and `PostProcessors`.
 
-`WorldGenerator.Generate()` runs the selected algorithm, identifies disconnected floor spaces, merges their wall-distance maps, then calls `ConnectSpaces` to ensure all spaces are reachable. It returns a `GeneratedWorld`.
+`Generator.Generate()` builds a `Grid[bool]` with the selected algorithm, copies it onto a new `Area` (`gridToArea`: solid cells become walls, the rest floor), identifies disconnected floor spaces, merges their wall-distance maps, then calls `ConnectSpaces` to ensure all spaces are reachable and runs the spec's post processors. It returns a `GeneratedArea`.
 
-`GeneratedWorld` carries:
-- `World` — the fully constructed `*domain_world.World`
+`GeneratedArea` carries:
+- `Area` — the fully constructed `*area.Area`
 - `Spaces` — slice of identified `Space` values
-- `WallDistance` — merged `map[types.Pos]int` across all spaces (used by `printworld` to render depth)
+- `WallDistance` — merged `map[types.Pos]int` across all spaces (used by `printarea` to render depth)
 - `Rng` — the RNG instance used, so the caller can re-seed or inspect the seed
+- `PostProcessors` — the spec's post processors
 
 ---
 
-## Cellular Automata (`cellularAutomata.go`)
+## Cellular Automata (`procedural/gridgen/cellularAutomata.go`)
 
-`CellularAutomataGenerate()` runs in three phases:
+`CellularAutomata(g, fillRatio, iterations, rng)` fills the grid in place and returns it, so grid steps can be chained. `true` is solid. It runs in three phases:
 
-1. **Border walls** — hard walls are stamped on all four edges.
-2. **Random seed** — `FillRatio × Width × Height` interior tiles are randomly set to wall.
-3. **Smoothing** — for each iteration, every tile is re-evaluated against its 8 neighbors:
-   - 5 or more wall neighbors → becomes (or stays) wall
-   - 6 or more floor neighbors → becomes floor
-   - Border walls are re-stamped after each pass to prevent edge erosion.
+1. **Border** — solid cells are stamped on all four edges.
+2. **Random fill** — `Width × Height × fillRatio / 1000` cells that are not already solid are set solid.
+3. **Smoothing** — for each iteration, every cell is re-evaluated against its 8 neighbors; a neighbor off the grid counts as solid:
+   - 5 or more solid neighbors → becomes (or stays) solid
+   - 6 or more open neighbors → becomes open
+   - The border is re-stamped after each pass to prevent edge erosion.
 
 The result is cave-like organic rooms with occasional isolated pockets.
 
 ---
 
-## Space Detection and Wall Distances (`spaces.go`)
+## Space Detection and Wall Distances (`procedural/area/spaces.go`)
 
 ### `identifySpaces`
 
-A flood-fill pass (8-directional BFS) labels every contiguous passable region as a distinct `Space`. Each space gets an integer ID assigned in scan order.
+A flood-fill pass (`area.Space.FloodFill`, 8-directional BFS) labels every contiguous passable region as a distinct `Space`. Each space gets an integer ID assigned in scan order.
 
-### `Space.wallDistances`
+### Wall distances
 
-A multi-pass distance transform: tiles adjacent to any impassable tile are assigned distance 1; each subsequent pass propagates `min(neighbor_distance) + 1` outward. The result is `WallDistances map[types.Pos]int`. Tiles with the maximum distance are collected as `Centers` — the deepest points of the space, used as corridor endpoints.
+`area.Space.ComputeWallDistances` runs a multi-pass distance transform: tiles adjacent to any impassable tile are assigned distance 1; each subsequent pass propagates `min(neighbor_distance) + 1` outward. The result is `WallDistances map[types.Pos]int`. Tiles with the maximum distance are collected as `Centers` — the deepest points of the space, used as corridor endpoints.
 
 ### `Neighbor` and `ConnectSpaces`
 
@@ -57,31 +60,35 @@ A multi-pass distance transform: tiles adjacent to any impassable tile are assig
 
 ---
 
-## Debug Tool (`cmd/printworld`)
+## Post Processors (`procedural/area/postProcessors.go`)
 
-`cmd/printworld/main.go` renders a generated world to the terminal using lipgloss true-color output:
+Run after `ConnectSpaces`, in the order the spec lists them. `ThreeSideDelete` turns a wall into floor when it is open on three cardinal sides.
+
+---
+
+## Debug Tool (`cmd/printarea`)
+
+`cmd/printarea/main.go` renders a generated area to the terminal using lipgloss true-color output:
 
 - Wall tiles use `tui.GetWallBorderCharacter` for box-drawing characters (same renderer as the in-game TUI).
 - Floor tiles show their `WallDistance` value as a digit.
 - Each space is colored with a distinct ANSI color so disconnected regions are visually obvious.
 - The seed is printed at the bottom, enabling reproduction of any specific map.
 
-Parameters (hardcoded in `main`): 60×60, 40% fill ratio, 6 smoothing iterations.
+Parameters (hardcoded in `main`): 60×60, fill ratio 400 per mille, 6 smoothing iterations.
 
 ---
 
 ## What Is Missing
 
 - **Algorithm variety** — only cellular automata is implemented; BSP rooms, drunkard's walk, and prefab-splice algorithms are planned.
-- **Seeding from spec** — the RNG seed is set by the caller; there is no deterministic seed embedded in `WorldGenerationSpec`.
-- **Actor placement** — `GeneratedWorld` does not yet place actors or items; that is left to the caller.
+- **Seeding from spec** — `AreaGenerationSpec` carries `Seed`, but `Generate` draws from the caller's `Rng`; callers (save, client, cmds) seed it with `rand.NewSeeded(spec.Seed)` themselves.
+- **Actor placement** — `GeneratedArea` does not yet place actors or items; that is left to the caller.
 - **Area metadata** — spaces are detected but not annotated (room type, biome, threat level).
-- **Integration with game startup** — generation is standalone; the game server still calls `NewSimpleWorld()` for the hardcoded room.
 
 ---
 
 ## Next Steps
 
-- Wire `WorldGenerator` into game startup so the server generates a fresh dungeon rather than using `NewSimpleWorld`.
-- Expose seed in `WorldGenerationSpec` so maps are fully reproducible from save data.
+- Seed the generator from `Spec.Seed` itself rather than relying on each caller to pass a matching `Rng`.
 - Add actor and item placement driven by space centers and `WallDistance` values (place enemies near centers, loot near walls).

@@ -16,7 +16,7 @@ The game package is the orchestration layer. It owns the authoritative `*state.S
 
 `AddController(actorID, controller)` maps an actor to its controller and caches its `TurnCtx`.
 
-`Game` provides lookup closures that the resolve package needs — `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `CasterLookup`, `TurnActorLookup`, and `ControllerLookup` all wrap `g.state.Actors[id]` (or `g.controllers[id]`) since `*state.Actor` satisfies all resolve interfaces. `resolveCtx(sink, opID)` bundles them with the RNG, the world, the operation's span and its `OperationID`.
+`Game` provides lookup closures that the resolve package needs — `CombatantLookup`, `ActivatorLookup`, `HoarderLookup`, `ReactorLookup`, `CasterLookup`, `TurnActorLookup`, and `ControllerLookup` all wrap `g.state.Actors[id]` (or `g.controllers[id]`) since `*state.Actor` satisfies all resolve interfaces. `resolveCtx(sink, opID)` bundles them with the RNG, the area, the operation's span and its `OperationID`.
 
 `g.react` is the `ReactFunc` that offers an applied event to one actor's controller. The server sets it to `Server.react`; with none set, `Apply` opens no windows.
 
@@ -53,7 +53,7 @@ A separate goroutine reads from `s.cmds`:
 
 ### Saves at Action Boundaries
 
-Saves read live state, so they run only on the turn-loop goroutine via `saveNow(path)`, which calls `save.SaveState` with current state, world, worldSpec, game params, and ID counters. The turn loop takes queued saves at action boundaries only:
+Saves read live state, so they run only on the turn-loop goroutine via `saveNow(path)`, which calls `save.SaveState` with current state, area, area spec, game params, and ID counters. The turn loop takes queued saves at action boundaries only:
 - `handleSaves()` before each `ctrl.Act`.
 - `nextActionIntent(actor)` — the player's action `NextIntent` — `select`s on `playerInputs[actor]` and `saveReqs`, saving and continuing to wait.
 
@@ -77,7 +77,7 @@ Commands flow client → server; server events flow server → client. In-proces
 
 ## Snapshot (`snapshot.go`)
 
-`Snapshot` contains: `Actors` map (name, HP, dead, groups, equipped weapon/armor), `Mode`, `CombatSnapshot` (order, current actor, round), `ExplorationSnapshot` (order, current), `WorldSnapshot` (world spec + actor positions), and `LogEvents` (trace events drained from `CaptureSink` each turn filtered by `SendToBridge()`).
+`Snapshot` contains: `Actors` map (name, HP, dead, groups, equipped weapon/armor), `Mode`, `CombatSnapshot` (order, current actor, round), `ExplorationSnapshot` (order, current), `AreaSnapshot` (area spec + actor positions), and `LogEvents` (trace events drained from `CaptureSink` each turn filtered by `SendToBridge()`).
 
 The snapshot carries no activation list: the player controller sends the actor's options in `EventActions`.
 

@@ -42,6 +42,10 @@ Every tag type is a string type whose value is its key, and `String()` returns t
 
 `DistanceFeet` and `DistanceTiles` are distinct int types (1 tile = 5 feet via `TileSize`). `Pos` is an `{X, Y int}` struct with an `IsAdjacent8` helper. `ToTiles(feet)` converts between units.
 
+### Grid (`grid.go`)
+
+`Grid[T]` is a `Width × Height` grid of cells stored as `Cells map[Pos]T`. `NewGrid[T](width, height)` makes an empty one; the type argument is explicit (`NewGrid[bool](w, h)`). `Set(p, v)` and `Cell(p)` write and read a cell; an unset cell reads as `T`'s zero value. `InBounds(p)` is true for `0 ≤ X < Width` and `0 ≤ Y < Height`. Procedural generation builds maps as `Grid[bool]` (see [Procedural Generation](pkg-procedural)).
+
 ### Interfaces (`interfaces.go`)
 
 Read-only views used across packages to break import cycles. `ActorIdentity` (just `ID()`), `Progressor` (adds `ClassLevel`), `Combatant` (adds `IsDead`, `Stats`, `TurnBudget`), `AttackerProgressor` (composes both). These are intentionally minimal — hooks and resolvers receive only what they need.

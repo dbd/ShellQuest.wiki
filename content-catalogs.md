@@ -57,7 +57,7 @@ Values that are not plain JSON are written as strings. The names come from the
 | `types.Duration` | Name; `"none"` is the unset value | `"one_minute"` |
 | `types.Rarity`, `types.Size`, `types.Alignment` | Name | `"very_rare"`, `"medium"`, `"chaotic_good"` |
 | `types.SpellcastingProficiency` | `"none"`, `"half"`, `"full"` | `"full"` |
-| `types.AreaShape`, `types.MoveDirection` | Name | `"cone"`, `"away"` |
+| `types.AoEShape`, `types.MoveDirection` | Name | `"cone"`, `"away"` |
 | `targeting.TargetMode` | Name | `"multi_actor"` |
 | `targeting.Filter` | Array of flag names | `["hostile", "self"]` |
 | `dice.Die` | Die name | `"d6"` |
