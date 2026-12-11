@@ -41,6 +41,8 @@ are done; 5b is not.
 | New keys need Go | Content can only use keys declared in `types`; adding a new item, spell or class key still means editing Go |
 | Content scenario tests | No test loads the shipped `content/` and plays it through the resolver. Wanted: a suite covering items, spells and classes at a high level, e.g. that the AOE spells still hit the right actors after a targeting change. `TestLoadDir_Shipped` only checks that the keys load; the per-definition spec tests were deleted with the Go definitions |
 | Area transitions | No multi-area support |
+| Prompts as options | `PromptCtx` should drop `Options []string`, `Boolean` and `Yes` for `Options []types.ControllerOption`; the client answers with the chosen option, used where it is read (prompts are never routed and do not pass through the controller). No `ActionPrompt` action type: `ActionType` is SRD semantics, a prompt is runtime |
+| Reactions as prompts | After prompts take options: a reaction window becomes a prompt whose options are the reaction choices (reaction spells, Opportunity Attack, decline), removing the separate reaction event and client state |
 
 ---
 

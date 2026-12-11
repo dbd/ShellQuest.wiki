@@ -48,13 +48,13 @@ type LevelGrant struct {
 
 ### Shipped classes (`content/classes/`)
 
-| Class | Level 1 | Level 2 | Level 3 |
-|-------|---------|---------|---------|
-| Barbarian | Rage, Unarmored Defense | Reckless Attack | — |
-| Fighter | Second Wind | Action Surge, Tactical Mind | — |
-| Wizard | Spellcasting (full caster, Intelligence) | — | — |
+| Class | Level 1 | Level 2 | Level 3 | Level 4 | Level 5 |
+|-------|---------|---------|---------|---------|---------|
+| Barbarian | Rage, Unarmored Defense | Reckless Attack | — | | |
+| Fighter | Second Wind | Action Surge, Tactical Mind | — | — | Extra Attack |
+| Wizard | Spellcasting (full caster, Intelligence) | — | — | | |
 
-Fighter's `ResourceSecondWind` is shared by Second Wind and Tactical Mind's reroll. Levels 4+ are not defined for any class.
+Fighter's `ResourceSecondWind` is shared by Second Wind and Tactical Mind's reroll. Fighter is defined through level 5; the other classes stop at level 3 or below.
 
 ---
 

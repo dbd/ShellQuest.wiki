@@ -60,11 +60,15 @@ Two package-level vars define which effects block which actions:
 
 ### Action Capacity
 
-`MaxActions`, `MaxAttacks`, and `MaxMovement` currently return baseline values (1 action, 1 attack, actor's base movement speed). Designed to consult feature hooks for modifiers like Extra Attack when those features are implemented.
+`MaxActions` is 1, plus 1 while Action Surge is active. `MaxMovement` is the actor's base movement speed.
+
+### Covers
+
+A feature can cover an action or movement beyond the turn's own through the `ModifyActionUsage` and `ModifyMovementUsage` hooks. `ActionCover(actor, a)` returns the first feature that covers action `a` now at no cost; a cover with a cost is never picked here, since paying it is the player's choice. `MovementCover(actor)` returns the first feature that covers the next tile. Both take a `hooks.UsageActor` and ask the hooks through `hooks.NewTurnCtx`, which carries the actor's turn budget. A `TurnTaker` is both a `TurnActor` and a `hooks.UsageActor`.
 
 ### Has* Predicates
 
-`HasAction`, `HasAttack`, `HasBonusAct`, `HasReaction`, and `HasMovement` check action-blocking conditions first, then compare usage against derived capacity. Used by controllers (gates before issuing intents) and resolvers (defense-in-depth validation).
+`HasAction`, `HasAttack`, `HasBonusAct`, `HasReaction`, and `HasMovement` check action-blocking conditions first, then compare usage against derived capacity. `HasAttack` is also true when a free cover for `ActionAttack` exists, and `HasMovement` when base movement is spent but a movement cover exists. Used by controllers (gates before issuing intents) and resolvers (defense-in-depth validation).
 
 ### Costs
 

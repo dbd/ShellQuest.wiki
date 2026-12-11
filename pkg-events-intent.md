@@ -65,8 +65,7 @@ All intents implement `Intent`: `Name()` for logging, `Origin()` — where it ma
 - `IntentStartTurn` (game) — starts an actor's turn.
 - `IntentCast` — caster ID, spell key, class key, slot level, target IDs, optional area position, and `Cost` (`[spec.Cost]`, or empty for a reaction spell the reaction paid for).
 - `IntentActivate` — actor ID + feature instance ID to activate.
-- `IntentMove` — actor ID + target position.
-- `IntentEquip` — actor ID + item instance ID.
+- `IntentMove` — actor ID + target position.- `IntentEquip` — actor ID + item instance ID.
 - `IntentUnequip` — actor ID + item instance ID.
 - `IntentReact` (reaction) — reactor, chosen feature, the `Event` the window is for, and for a reaction spell the chosen `ClassKey` and `SlotLevel`. The server pins the reactor and the event.
 - `IntentEndTurn` — `TargetActorID` only; closes the turn and emits `TurnEnded` + `TickEffects`. The server pins it to the current actor; turn facts come from the actor's `TurnBudget`, not the intent.

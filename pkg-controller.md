@@ -61,7 +61,7 @@ Controllers call `ctx.Emit(intent)` to deliver their chosen intent, then `ctx.Do
 
 ## Options (`options.go`)
 
-Controllers build the option lists; the server and the client only carry them. Each option is a `types.FeatureOption`, marked with the player-facing reason it can't be chosen right now (`Unavailable`), using the same `rules` eligibility checks the resolvers run, so a list and the resolver can't disagree. The resolver stays the authority.
+Controllers build the option lists; the server and the client only carry them. Each option is a `types.ActionOption`, carrying the `Action` it is (`ActionActivate` for an activatable; unset for a reaction, which is not an action) and the `Cost` it spends (the activation's own cost, or `CostReaction`), and marked with the player-facing reason it can't be chosen right now (`Unavailable`), using the same `rules` eligibility checks the resolvers run, so a list and the resolver can't disagree. The resolver stays the authority.
 
 - **`ActivationOptions(turn)`** — every activatable the actor has, each checked with `rules.ActivationEligibility` (cost, then the feature's `CanActivate`). Nothing is hidden: a player sees what they have and why it isn't usable.
 - **`ReactionOptions(turn, ev)`** — builds a `hooks.ReactionCtx` for the actor with `hooks.NewReactionCtx` (nil when `ev` opens no window for it) and checks each `hooks.Reaction` with `rules.ReactionEligibility`. A reaction whose trigger doesn't match, or a reaction spell that isn't prepared, is left out; the rest are listed with their reason (reaction used, no spell slot, the feature's `CanReact`). A reaction spell's option names its `Spell` and the `Classes` that have it prepared.
@@ -88,11 +88,11 @@ The server wires three callbacks after construction; `PlayerController` itself n
 `nextIntent` uses a distance-based combat strategy:
 1. Call `State.Area.ClosestActors` to get candidates sorted by Chebyshev distance, ties broken by `ActorID` — fully deterministic.
 2. Walk candidates: skip dead actors; pick the first one where `targeting.FilterEnemies.Allows(rules.RelationBetween(actor, candidate))` is true.
-3. Gate on `rules.HasAction` and `rules.HasAttack` — return nil if either is exhausted.
-4. Check distance to target:
-   - Within melee range (`distance <= 1`) or the weapon's long range → emit `IntentAttack` with `Cost: [CostAction, CostAttack]`. The controller names the cost; the resolver checks and spends it.
-   - Out of range and movement available → use `Area.Path` to navigate one tile toward the target (`IntentMove`).
-   - No movement left → return nil (end turn).
+3. Check distance to target:
+   - Within melee range (`distance <= 1`) or the weapon's long range → emit `IntentAttack` with `Cost: CostAction` if `rules.HasAttack`, otherwise return nil (end turn). The resolver pays the attack, a cover such as Extra Attack first.
+   - Out of range and `rules.HasMovement` (base movement or Dash-covered tiles) → use `Area.Path` to navigate one tile toward the target (`IntentMove`).
+   - Out of range, no movement, `rules.HasAction` → emit `IntentActivate` for the actor's Dash (`actor.FeatureOfType(types.FeatureDash)`).
+   - Otherwise → return nil (end turn).
 
 `React` takes `FirstAvailable(ReactionOptions(turn, ev))` and emits an `IntentReact` for it, or nothing. A reaction spell is cast as the first class in the option's `Classes`, at the lowest slot it has left at or above the spell's level (`lowestSlot`).
 
@@ -113,7 +113,7 @@ controller ↛ game
 ## What Is Missing
 
 - **Exploration AI** — no wandering, patrolling, or area awareness.
-- **Ability activation** — the AI never uses activatable features (e.g., Rage).
+- **Ability activation** — the AI activates only Dash; it never uses other activatable features (e.g., Rage).
 - **Reaction selection** — the AI reaction always emits the first available reaction; no scoring.
 
 ---

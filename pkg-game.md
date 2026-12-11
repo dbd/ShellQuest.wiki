@@ -69,7 +69,7 @@ Commands flow client → server; server events flow server → client. In-proces
 
 **Server events:**
 - `EventSnapshot`.
-- `EventActions{ActorID, Options}` — the actor's activation options (`[]types.FeatureOption`), sent before each of its actions. It replaces the options the client holds for that actor.
+- `EventActions{ActorID, Options}` — the actor's activation options (`[]types.ActionOption`), sent before each of its actions. It replaces the options the client holds for that actor.
 - `EventReaction{ActorID, ReactionOptions}` — asks the actor to choose a reaction; sent only when at least one option is available. It replaces any reaction prompt still pending. Unavailable options are listed with their reason.
 - `EventPrompt{ActorID, Prompt}` — a feature's prompt (Lucky, Tactical Mind, level-up class choice).
 

@@ -66,7 +66,7 @@ Typed string constants for every piece of content: `FeatureKey` (100+ constants)
 
 `ReactionTrigger` (string): specific triggers, each checked by its own `rules.Triggered` function — `TriggerLeavesReach` (Opportunity Attack), `TriggerHitByAttack` (Shield), `TriggerTookDamage`.
 
-`FeatureOption` is one feature an actor could use, as shown to whoever is choosing: an activatable on its turn or a reaction in a window. `ID`, `Name`, `Description`, and `Unavailable` — empty when it can be chosen, otherwise the player-facing reason it can't (`Available()`). A reaction spell also names its `Spell` and the `Classes` that have it prepared, so the chooser knows to pick a slot and a class. Controllers build these lists; the server and client only carry them.
+`ActionOption` is one feature an actor could use, as shown to whoever is choosing: an activatable on its turn or a reaction in a window. `ID`, `Action` (the `ActionType` it is; unset for a reaction), `Cost` (the `ActionCost` it spends), `Name`, `Description`, and `Unavailable` — empty when it can be chosen, otherwise the player-facing reason it can't (`Available()`). A reaction spell also names its `Spell` and the `Classes` that have it prepared, so the chooser knows to pick a slot and a class. Controllers build these lists; the server and client only carry them.
 
 `RollOutcome` (`roll.go`) is the plain result data of a d20 roll: type, roller, advantage/disadvantage, modifiers, `DC`, raw roll, total, natural 1/20, `Success`, reroll fields. `roll.Context` embeds it; events and intents (`events.Attack`, `IntentAttackRoll`) carry it, since they may hold data but not mutable objects.
 

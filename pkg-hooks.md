@@ -57,7 +57,9 @@ Nothing on the actor, the feature manager or `testutil` changes.
 
 All hook interfaces, including the roll hooks, embed a minimal `Feature` interface (`ID() types.FeatureInstanceID`) so dispatchers can identify which feature fired.
 
-**Turn lifecycle:** `OnTurnStart`, `OnTurnEnd`, `OnRest`, `ModifyTurnBudget`
+**Turn lifecycle:** `OnTurnStart`, `OnTurnEnd`, `OnRest`
+
+**Usage:** `Usable` (`Use`, called by the reducer when an `ActivateFeature` event names the feature), `ModifyActionUsage` (covers an action beyond the turn's own, at its `Cost()`), `ModifyMovementUsage` (covers movement beyond base movement). The two checks are side-effect-free; the cover is spent through `Use`. `UsageActor` is a `TurnActor` that exposes its `Hooks()`, so its covers can be found.
 
 **Actions:** `BeforeAction`, `AfterAction`
 
@@ -139,7 +141,7 @@ Each hook category gets its own context type:
 
 ## Activatable
 
-`Activatable` is the most complex hook. Four methods:
+`Activatable` is the most complex hook. It embeds `Usable`. Four methods:
 - `ActivationSpec(actor)` — display metadata (name, cost, target spec) for UI/AI; no side effects.
 - `CanActivate(ctx)` — returns a player-facing `error` if unavailable. Called speculatively, by `rules.ActivationEligibility` for both the controller's option list and the resolver, and only after the activation's cost has passed (see [Rules](pkg-rules-targeting)). It must be side-effect-free. It checks the feature's own conditions: uses left, effects present (Rage refuses while raging), armor worn (Rage refuses in Heavy armor).
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen. Must not mutate state.

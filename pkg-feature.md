@@ -33,7 +33,7 @@ Every feature is saveable; forgetting `ToParams` is a compile error. Stateless f
 
 ## Manager
 
-The feature manager holds an ordered list of features and nothing else: `Add(f)`, `Remove(id) bool`, `Has(id)` by instance ID, `HasType(key)` by feature key, `Get(id)`, `All()`. It has no hook index. Resolvers discover hooks with `hooks.Of` over `actor.Hooks()` (see [Hooks](pkg-hooks.md#discovery-ofgo)).
+The feature manager holds an ordered list of features and nothing else: `Add(f)`, `Remove(id) bool`, `Has(id)` by instance ID, `HasType(key)` by feature key, `Get(id)`, `GetType(key)` (the first feature with that key), `All()`. `state.Actor.FeatureOfType(key)` exposes `GetType` outside `state`. It has no hook index. Resolvers discover hooks with `hooks.Of` over `actor.Hooks()` (see [Hooks](pkg-hooks.md#discovery-ofgo)).
 
 ---
 
@@ -119,11 +119,11 @@ Either way, expiring the concentration effect makes the reducer emit `DispelEffe
 
 Not yet: casting a second concentration spell ending the first (casting doesn't start concentration yet), and dropping concentration voluntarily (Concentrating would become activatable).
 
-**`ModifyTurnBudget`** — dispatched when computing available actions. Can grant extra actions.
+**`ModifyActionUsage`** / **`ModifyMovementUsage`** — a feature that covers an action, or movement, beyond the turn's own. Both embed `Usable`: the check is side-effect-free and the cover is spent through `Use`. Example: Extra Attack covers an attack, for free, while it has made fewer extra attacks than the Attack actions taken this turn (a count, so a second Attack action from Action Surge gets its own). `Use` counts the extra attack, and `OnEvent` resets the count on its owner's `TurnStarted`. Dash, which every actor has, is activatable for an action, once a turn. Once activated and base movement is spent, it covers up to the actor's speed in tiles. It counts only the tiles it covered, so another movement cover doesn't use up Dash's. Its `Use` runs for the activation and for each covered tile: the first sets `activated`, the rest count tiles. Both reset on its owner's `TurnStarted`.
 
 ### Activation — dispatched from `ResolveActivateIntent`
 
-**`Activatable`** — four methods:
+**`Activatable`** — embeds `Usable`; four methods:
 - `ActivationSpec(actor)` — display metadata for UI/AI; no side effects.
 - `CanActivate(ctx)` — returns `error` if unavailable. Called speculatively, after the resolver has checked the cost against the turn budget.
 - `Activate(ctx)` — **pure**: returns `ActivationResult` describing what should happen.

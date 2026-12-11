@@ -33,7 +33,7 @@ type Frame struct {
     SpellSelectPending   bool
     TargetingOptions     []TargetItem
     SpellOptions         []SpellItem
-    ReactionOptions      []types.FeatureOption
+    ReactionOptions      []types.ActionOption
     ReactionActorID      types.ActorID
     PromptCtx            types.PromptCtx
     PromptActorID        types.ActorID
@@ -45,7 +45,7 @@ type Frame struct {
 }
 ```
 
-Options are `types.FeatureOption` values built by the player controller; the client only carries them. `FeatureItem` wraps one for a Bubbletea list: an unavailable option shows "Unavailable: <reason>" as its description and can't be chosen.
+Options are `types.ActionOption` values built by the player controller; the client only carries them. `FeatureItem` wraps one for a Bubbletea list: an unavailable option shows "Unavailable: <reason>" as its description and can't be chosen.
 
 `MapFrame` carries the glyph grid, width/height, actor positions, and a live `*area.Area` pointer for spatial queries. The client caches the area and regenerates it from the `AreaGenerationSpec` only when the spec changes — regeneration uses `pcg_area.Generator` with the saved seed.
 

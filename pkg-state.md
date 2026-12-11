@@ -34,7 +34,7 @@ The `features` param saves every feature as `feature.FeatureSpec{Type, ID, Param
 `Factory.NewActor(params)` is the single entry point for new and loaded actors:
 
 1. `applyActorParams` applies `Actor.ToParams()` and builds effects, features (via the registry, with `Ctx{OwnerID, ID: spec.ID}` so saved IDs are kept), inventory and then equipment. Each equipped slot goes through `equipItem`, the helper `reduceEquipItem` also uses, which adds the weapon or armor feature and sets the item's granted-feature reference. An equipment ID not in the inventory leaves the slot empty.
-2. Defaults: Opportunity Attack if missing; Unarmed Strike added to the inventory if missing, and equipped only when it was just added and the weapon slot is empty.
+2. Defaults: Opportunity Attack and Dash if missing; Unarmed Strike added to the inventory if missing, and equipped only when it was just added and the weapon slot is empty.
 3. Grants: `grantClassLevel` for each class level 1..n, then species and background grants and background proficiency.
 
 Because loading runs steps 2 and 3 too, each must skip what is already present (`HasType` for features, inventory key for Unarmed Strike, existing proficiency effects for backgrounds). Feature dedup is by type only.

@@ -423,15 +423,14 @@ Features that can be triggered by a player or AI implement `hooks.Activatable`:
 
 ```go
 type Activatable interface {
-    Feature
+    Usable // Feature plus Use(ctx *UseCtx)
     ActivationSpec(a types.ActorIdentity) ActivationSpec
     CanActivate(ctx *ActivationCtx) error
     Activate(ctx *ActivationCtx) (ActivationResult, error)
-    Use()
 }
 ```
 
-**`Activate()` must be pure** — it returns an `ActivationResult` describing what should happen but mutates nothing. The resolver emits an `ActivateFeature` event; the reducer calls `f.Use()` to record the use. This preserves the invariant that all state changes go through events.
+**`Activate()` must be pure** — it returns an `ActivationResult` describing what should happen but mutates nothing. The resolver emits an `ActivateFeature` event; the reducer calls `Use` on the `hooks.Usable` feature it names to record the use. This preserves the invariant that all state changes go through events.
 
 `ActivationResult.ApplyEffects` lists effects to apply. The resolver emits `ApplyEffect` events for each; it does not know or care what features those effects spawn.
 
